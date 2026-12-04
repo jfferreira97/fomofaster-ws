@@ -1260,7 +1260,7 @@ a.nm:hover{text-decoration:underline}
     const b = $('banner');
     if (t === 'demo') {
       b.hidden = false;
-      b.replaceChildren(document.createTextNode('Live preview: the coin name, the contract and the size of buys and sells are hidden. '), Object.assign(el('a', null, 'Log in through Telegram'), { href: '/manage' }), document.createTextNode(' (send /manage to the bot) to see everything.'));
+      b.replaceChildren(document.createTextNode('Live preview: the coin name, the contract and the size of buys and sells are hidden. '), Object.assign(el('a', null, 'Log in through Telegram'), { href: '/manage' }), document.createTextNode(' (send /site to the bot) to see everything.'));
     } else if (t === 'free') {
       b.hidden = false;
       b.replaceChildren(document.createTextNode('Live, but the coin name, the contract and the size of buys and sells stay hidden on the free plan. '), Object.assign(el('a', null, 'Upgrade: /subscribe in the bot'), { href: '/manage' }));

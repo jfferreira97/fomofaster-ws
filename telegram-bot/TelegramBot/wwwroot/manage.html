@@ -980,7 +980,7 @@
     <img class="gate-logo" src="/groupchat-logo.png" alt="GROUPCHAT">
     <div class="login-eyebrow">GROUPCHAT · ALERT CONSOLE</div>
     <h2 id="loginTitle">Manage Your Alerts</h2>
-    <p id="loginBlurb">Send <b>/manage</b> to the bot and tap the link it replies with.</p>
+    <p id="loginBlurb">Send <b>/site</b> to the bot and tap the link it replies with.</p>
     <figure class="tut">
         <img src="/img/manage-tutorial.png" alt="Sending /manage to the bot, which replies with an Open Manage Page button">
         <figcaption>After entering through Telegram, you'll have full access to your managing dashboard.</figcaption>
@@ -1314,11 +1314,11 @@ async function showLogin() {
         // Came from a Subscribe button: remember it across the trip to Telegram and back, then land on the payment screen.
         try { localStorage.setItem('gc_pay', '1'); } catch (e) {}
         document.getElementById('loginTitle').textContent = 'Subscribe to GROUPCHAT';
-        document.getElementById('loginBlurb').innerHTML = 'Send <b>/manage</b> to the bot and tap the link it replies with. You will land on the payment screen.';
+        document.getElementById('loginBlurb').innerHTML = 'Send <b>/site</b> to the bot and tap the link it replies with. You will land on the payment screen.';
     }
     if (new URLSearchParams(location.search).has('expired')) {
         document.getElementById('loginTitle').textContent = 'That link has expired';
-        document.getElementById('loginBlurb').innerHTML = 'Send <b>/manage</b> to the bot for a fresh one.';
+        document.getElementById('loginBlurb').innerHTML = 'Send <b>/site</b> to the bot for a fresh one.';
     }
 
     const action = document.getElementById('loginAction');
