@@ -80,14 +80,40 @@ async function isLoggedIn(page: import('playwright').Page): Promise<boolean> {
   }).catch(() => false);
 }
 
-async function fetchAlerts(page: import('playwright').Page, apiUrl: string = ALERTS_API): Promise<AlertsProbeResult> {
-  const result = await page.evaluate(async (url) => {
-    const res = await fetch(url, { credentials: 'include' });
-    if (!res.ok) return { ok: false, status: res.status };
+// Since 2026-11-30 the plain cookie fetch of the alerts feed gets a 403 "Client not allowed" (callouts, reposts and replies stopped; trades still came by stream).
+// Variants: 0 = cookie only (old), 1 = + pump.fun's own x-pump-source/platform headers, 2 = + the user JWT as a Bearer header, like the site's client.
+// The first 403 runs alertsDiagnose(), which logs each variant's status and error body (never a token) and keeps the first that works.
+let alertsVariant = 1;   // 1 since 2026-12-06: without the x-pump-source header pump.fun answers 403 "Client not allowed"
+async function fetchAlerts(page: import('playwright').Page, apiUrl: string = ALERTS_API, variant: number = alertsVariant): Promise<AlertsProbeResult & { body?: string }> {
+  const result = await page.evaluate(async ([url, v]) => {
+    const headers: Record<string, string> = {};
+    if (v >= 1) { headers['x-pump-source'] = 'WEB'; headers['x-pump-platform'] = 'web'; }
+    if (v >= 2) {
+      const ck = Object.fromEntries((globalThis as any).document.cookie.split(/;\s*/).filter(Boolean).map((c: string) => [c.split('=')[0], decodeURIComponent(c.slice(c.indexOf('=') + 1))]));
+      let jwt = ck['auth_token'] || ck['privy-token'] || '';
+      if (!jwt) { try { jwt = JSON.parse((globalThis as any).localStorage.getItem('privy:token') || '""'); } catch { /* none */ } }
+      if (jwt) headers['Authorization'] = `Bearer ${jwt}`;
+    }
+    const res = await fetch(url as string, { credentials: 'include', headers });
+    if (!res.ok) return { ok: false, status: res.status, body: (await res.text().catch(() => '')).slice(0, 300) };
     const data = await res.json();
     return { ok: true, data };
-  }, apiUrl);
-  return result as AlertsProbeResult;
+  }, [apiUrl, variant] as const);
+  return result as AlertsProbeResult & { body?: string };
+}
+
+async function alertsDiagnose(page: import('playwright').Page): Promise<void> {
+  const names = await page.evaluate(() => ({
+    cookies: (globalThis as any).document.cookie.split(/;\s*/).filter(Boolean).map((c: string) => c.split('=')[0]).join(','),
+    storage: Object.keys((globalThis as any).localStorage).filter((k: string) => /token|auth|privy|jwt/i.test(k)).join(','),
+  })).catch(() => ({ cookies: '?', storage: '?' }));
+  console.warn(`${ts()} [alerts-diag] cookie names: ${names.cookies} | storage keys: ${names.storage}`);
+  for (const v of [0, 1, 2]) {
+    const r = await fetchAlerts(page, ALERTS_API, v).catch((e) => ({ ok: false, status: undefined, body: String(e).slice(0, 200) } as AlertsProbeResult & { body?: string }));
+    console.warn(`${ts()} [alerts-diag] variant ${v}: ${r.ok ? 'OK ' + (r.data?.items?.length ?? 0) + ' items' : 'status=' + r.status + ' body=' + (r.body || '').replace(/\s+/g, ' ')}`);
+    if (r.ok) { alertsVariant = v; console.warn(`${ts()} [alerts-diag] using variant ${v}`); return; }
+    await new Promise((res) => setTimeout(res, 2_000));
+  }
 }
 
 async function session(firstRun: boolean): Promise<void> {
@@ -281,6 +307,7 @@ async function session(firstRun: boolean): Promise<void> {
     // Login state for the heartbeat: once the login runs out (it did on 2026-11-18, 30 days after it was made) pump.fun answers 401.
     // Two 401s in a row count as logged out; any successful fetch clears it.
     let authFails = 0;
+    let lastAlertsDiagAt = 0;
     let authFailSince: number | null = null;
     let tradesSeen = 0;
     let tradeEventsFull = 0;     // live trade events that carried everything
@@ -321,6 +348,7 @@ async function session(firstRun: boolean): Promise<void> {
           }
           if (!probe.ok) {
             if (probe.status === 401) { authFails++; authFailSince ??= Date.now(); }
+            if (probe.status === 403 && Date.now() - lastAlertsDiagAt > 30 * 60_000) { lastAlertsDiagAt = Date.now(); void alertsDiagnose(page); }
             // At 1/s a failing endpoint would be hammered 60x/min. Back off instead —
             // longer for 429 (we are being told to slow down) than for a transient error
             // or an expired session, which the health check recovers separately.
