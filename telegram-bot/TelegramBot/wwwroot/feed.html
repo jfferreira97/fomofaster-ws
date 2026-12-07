@@ -205,6 +205,16 @@ a.nm:hover{text-decoration:underline}
 .ld .lw{display:inline-flex;align-items:center;gap:7px;vertical-align:middle}
 .ld .cp{width:20px;height:20px} .ld .cp svg{width:11px;height:11px}
 .r:not(.x) .ld{display:none}
+/* a lock's headline, on the row itself (open or folded): how much of the supply, its value, and how long until it unlocks; and the token's age by its name */
+.lsum{font:600 14px var(--sans);color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.lsum b{color:var(--c);font-weight:700} .lsum .sep{color:var(--fa);font-weight:400}
+.dsk .c-tx .q.lsum{font-size:14px;color:var(--tx)}
+.r.more.x .dsk .c-tx .q.lsum{visibility:visible}
+.drop .lsum{display:none;margin-bottom:6px}
+.tage{flex:0 1000 auto;min-width:0;overflow:hidden;font:500 10.5px/1 var(--mono);color:var(--mu);white-space:nowrap}   /* gives way before the ticker does */
+.r.lock .sym{flex:0 0 auto;max-width:9em}
+.r.lock .dsk .c-tk .tag{display:none}   /* the 🔒 Streamflow name already says it is a lock: its room goes to the ticker and the age */
+.lsum .lsage{display:none}
 /* links in a call's text, and an X post's preview under it */
 .lnk{color:#7db6ff;text-decoration:underline;text-decoration-color:rgba(125,182,255,.35);text-underline-offset:2px;border-radius:3px;word-break:break-all;transition:color .1s,text-decoration-color .1s,background-color .1s}
 .lnk:hover{color:#b3d4ff;text-decoration-color:currentColor;background:rgba(125,182,255,.12)}
@@ -336,6 +346,9 @@ a.nm:hover{text-decoration:underline}
   .dsk .c-tx .q{display:none}
   .dsk .c-tx .tg{display:grid}
   .r.x .drop{display:block;padding:0 10px 10px 52px}
+  .drop .lsum{display:block}
+  .r.lock .dsk .c-tk .tage{display:none}   /* narrow: no room by the ticker, the age goes on the headline under the line */
+  .lsum .lsage{display:inline}
   .dsk .c-tr{gap:6px} .dsk .c-tr .who{width:18px;height:18px} .dsk .nm{font-size:13px}   /* a little smaller, so the whole name fits and the coin keeps its room */
   .dsk .c-tk{gap:5px} .dsk .c-tk .coin{width:22px;height:22px}
   .dsk .c-tk .sym{font-size:13px}
@@ -645,6 +658,20 @@ a.nm:hover{text-decoration:underline}
       k.tx && B58.test(k.tx) ? link('Solscan ↗', 'https://solscan.io/tx/' + k.tx) : null);
     return g;
   }
+  // The lock's headline: "3.02% · $226 · unlocks in 30d" (bigger than the rest of the line; shown open or folded)
+  function lockSum(a) {
+    const k = a.lk || {}, now = Date.now(), s = el('span', 'q lsum'), parts = [];
+    if (k.pct != null) parts.push(el('b', null, (+k.pct).toFixed(2) + '%'));
+    if (a.usd != null) parts.push(el('b', null, money(a.usd)));
+    const unlock = k.cliff && k.start && k.cliff > k.start ? k.cliff : k.end;
+    parts.push(unlock ? (unlock > now ? 'unlocks in ' + span(unlock - now) : 'already unlocked') : 'unlocks on price targets');
+    parts.forEach((p, i) => { if (i) s.append(el('span', 'sep', ' · ')); s.append(p); });
+    if (k.born) { const g = el('span', 'lsage tage'); g.dataset.born = k.born; g.append(el('span', 'sep', ' · '), el('span', null, 'token '), el('span', 'n', span(now - k.born)), el('span', 'o', ' old')); s.append(g); }
+    s.title = 'Locked: share of the supply · its value when locked · time until it unlocks';
+    return s;
+  }
+  // The token's age now, next to its name on a lock row ("3d old"); kept current by the age ticker
+  const tokAgeEl = (a) => { const b = a.type === 'CUSTOM_Lock' && a.lk?.born; if (!b) return null; const x = el('span', 'tage'); x.append(el('span', 'n', span(Date.now() - b)), el('span', 'o', ' old')); x.dataset.born = b; x.title = 'Token age'; return x; };
   const ageEl = (a) => { const x = el('div', 'age ago', ago(a.ts)); x.dataset.ts = a.ts; return x; };
   // The chain chip, next to the coin. Long chain names are shortened so the ticker keeps its room; the full name is the tooltip.
   const CH_SHORT = { ROBINHOOD: 'HOOD', HYPEREVM: 'HYPE', MEGAETH: 'MEGA', ELYSIUM: 'ELYS' };
@@ -1114,6 +1141,7 @@ a.nm:hover{text-decoration:underline}
     const m = el('div', 'm'), l1 = el('div', 'l1'), l2 = el('div', 'l2');
     l1.append(el('span', 'tag', TAG[a.type] || a.type.toLowerCase()), symEl(a));
     if (a.chain) l1.append(chainEl(a));    // next to the coin, not on the trader's line
+    const ta1 = tokAgeEl(a); if (ta1) l1.append(ta1);
     if (a.mc != null) l1.append(el('span', 'mc', money(a.mc)));
     const cp = copyEl(a); if (cp) l1.append(cp);
     if (a.type === 'CUSTOM_Lock') l2.append(nameEl(a));
@@ -1130,7 +1158,7 @@ a.nm:hover{text-decoration:underline}
       const tw = el('div', 'txtw'), tb = el('div', 'tb');
       if (isCall) { if (ctx) tb.append(el('div', 'ctx', '↳ ' + ctx)); tb.append(el('div', 'txt long', full), el('div', 'txt short', txt)); }
       else if (trend.length) tb.append(el('div', 'txt tsum', txt), trendList(trend));
-      else if (isLock) tb.append(el('div', 'txt tsum', txt), lockList(a));
+      else if (isLock) { const ls = lockSum(a); ls.classList.add('txt'); tb.append(ls, lockList(a)); }
       else tb.append(el('div', 'txt', txt));
       tw.append(tb); if (canOpen) tw.append(tgEl(r));
       mob.append(tw);
@@ -1141,8 +1169,8 @@ a.nm:hover{text-decoration:underline}
     const cAge = el('div', 'c-age ago', ago(a.ts)); cAge.dataset.ts = a.ts;
     const cTr = el('div', 'c-tr'); const w2 = platEl(a); if (w2) cTr.append(w2); cTr.append(nameEl(a));
     if (a.trader) cTr.dataset.tr = '1';   // hovering the trader opens their card
-    const cTk = el('div', 'c-tk'); cTk.append(coinEl(a), el('span', 'tag', TAG[a.type] || a.type.toLowerCase()), symEl(a)); if (a.chain) cTk.append(chainEl(a)); const cp2 = copyEl(a); if (cp2) cTk.append(cp2);
-    const cTx = el('div', 'c-tx'); cTx.append(isCall ? richText('span', 'q', txt, !a.locked) : el('span', 'q', txt)); if (canOpen) cTx.append(tgEl(r));
+    const cTk = el('div', 'c-tk'); cTk.append(coinEl(a), el('span', 'tag', TAG[a.type] || a.type.toLowerCase()), symEl(a)); if (a.chain) cTk.append(chainEl(a)); const ta2 = tokAgeEl(a); if (ta2) cTk.append(ta2); const cp2 = copyEl(a); if (cp2) cTk.append(cp2);
+    const cTx = el('div', 'c-tx'); cTx.append(isCall ? richText('span', 'q', txt, !a.locked) : isLock ? lockSum(a) : el('span', 'q', txt)); if (canOpen) cTx.append(tgEl(r));
     const cAm = el('div', 'c-am'); const am2 = amountEl(a); if (am2) cAm.append(am2);
     const cMc = el('div', 'c-mc', a.mc != null ? money(a.mc) : '');
     dsk.append(cAge, cTr, cTk, cTx, cAm, cMc);
@@ -1154,7 +1182,8 @@ a.nm:hover{text-decoration:underline}
         if (ctx) tb.append(el('div', 'ctx', '↳ ' + ctx));
         tb.append(richText('div', 'full', full, !a.locked));   // the free feed gets the link, not the post's preview (it can name the coin)
       }
-      else tb.append(isLock ? lockList(a) : trendList(trend));
+      else if (isLock) tb.append(lockSum(a), lockList(a));
+      else tb.append(trendList(trend));
       d.append(tb); r.append(d);
       if (isCall) { r._fit = true; if (ctx) r._ctx = true; }
       else r.classList.add('more', 'pmore');   // a trending row always has more (each trader's size and entry), a lock row the lock's details
@@ -1223,6 +1252,7 @@ a.nm:hover{text-decoration:underline}
     if (live) { ping(typeKey(a.type)); desktop(a); }
   }
   setInterval(() => list.querySelectorAll('.ago').forEach((x) => { x.textContent = ago(+x.dataset.ts); }), 1000);
+  setInterval(() => list.querySelectorAll('.tage .n').forEach((x) => { x.textContent = span(Date.now() - +x.parentNode.dataset.born); }), 30000);
 
   /* ---------- stream ---------- */
   const dot = $('dot');
