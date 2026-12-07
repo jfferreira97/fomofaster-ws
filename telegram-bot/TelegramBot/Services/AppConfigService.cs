@@ -13,6 +13,7 @@ public class AppConfigService
     {
         ["TreasuryWalletAddress"]  = "",
         ["SubscriptionPriceSol"]   = "0.3",
+        ["SubscriptionDays"]       = "30",
         ["NewBotTrialHours"]       = "12",
         ["ConfluenceEnabled"]                  = "true",
         ["ConfluenceMinTraders"]               = "3",
@@ -84,7 +85,8 @@ public class AppConfigService
                     Description = key switch
                     {
                         "TreasuryWalletAddress" => "Solana wallet address to sweep payments into",
-                        "SubscriptionPriceSol"  => "SOL required for a 30-day subscription",
+                        "SubscriptionPriceSol"  => "SOL required for one subscription period (its length is SubscriptionDays)",
+                        "SubscriptionDays"      => "Days of full access one payment (or a dashboard grant) buys; renewals stack on top of the time left",
                         "NewBotTrialHours"      => "Hours of free full-detail alerts granted once, on a user's first /start on the new bot (only if not already subscribed)",
                         "ConfluenceEnabled"                => "Enable TRENDING confluence alerts (multiple followed traders buying the same token)",
                         "ConfluenceMinTraders"             => "Minimum distinct traders buying the same token to trigger a TRENDING alert",
@@ -112,6 +114,12 @@ public class AppConfigService
     {
         var raw = await GetAsync("SubscriptionPriceSol");
         return decimal.TryParse(raw, out var val) ? val : 0.3m;
+    }
+
+    public async Task<int> GetSubscriptionDaysAsync()
+    {
+        var raw = await GetAsync("SubscriptionDays");
+        return int.TryParse(raw, out var val) && val > 0 ? val : 30;
     }
 
     public async Task<int> GetNewBotTrialHoursAsync()

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TelegramBot.Data;
@@ -9,7 +10,7 @@ namespace TelegramBot.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-public class DashboardController : ControllerBase
+public partial class DashboardController : ControllerBase
 {
     private readonly AppDbContext _dbContext;
     private readonly ILogger<DashboardController> _logger;
@@ -706,6 +707,7 @@ public class DashboardController : ControllerBase
             if (user == null)
                 return NotFound(new { status = "error", message = "User not found" });
 
+            var subDays = await _appConfig.GetSubscriptionDaysAsync();
             if (request.IsRN4L)
             {
                 user.IsRN4L = true;
@@ -715,18 +717,18 @@ public class DashboardController : ControllerBase
             else
             {
                 user.IsRegisteredNurse = true;
-                user.RNExpiresAt = DateTime.UtcNow.AddDays(30);
+                user.RNExpiresAt = DateTime.UtcNow.AddDays(subDays);
             }
 
             await _dbContext.SaveChangesAsync();
 
             var msg = request.IsRN4L
                 ? "✅ You've been granted lifetime access to GROUPCHAT. Welcome to the club."
-                : $"✅ You've been granted 30 days of full access (until {user.RNExpiresAt:yyyy-MM-dd}). Enjoy.";
+                : $"✅ You've been granted {subDays} days of full access (until {user.RNExpiresAt:yyyy-MM-dd}). Enjoy.";
 
             await _telegramService.SendPlainMessageAsync(request.ChatId, msg);
 
-            _logger.LogInformation("Manually granted {Type} to ChatId={ChatId}", request.IsRN4L ? "RN4L" : "RN30d", request.ChatId);
+            _logger.LogInformation("Manually granted {Type} to ChatId={ChatId}", request.IsRN4L ? "RN4L" : $"RN{subDays}d", request.ChatId);
             return Ok(new { status = "success" });
         }
         catch (Exception ex)
@@ -889,8 +891,8 @@ public class DashboardController : ControllerBase
                         continue;
 
                     var lamports = balanceRes.Result.Value;
-                    // Reserve ~5000 lamports for tx fee
-                    var sendLamports = lamports > 5000 ? lamports - 5000 : 0;
+                    // Reserve the tx fee (SweepFeeLamports)
+                    var sendLamports = lamports > SweepFeeLamports ? lamports - SweepFeeLamports : 0;
                     if (sendLamports == 0) continue;
 
                     var blockHashRes = await rpcClient.GetLatestBlockHashAsync();

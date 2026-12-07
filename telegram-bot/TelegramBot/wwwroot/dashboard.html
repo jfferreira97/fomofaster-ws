@@ -528,6 +528,41 @@
         .tile .n { font-size: var(--fs-xl); font-weight: 750; line-height: 1.2; }
         .tile .n small { font-size: var(--fs-sm); color: var(--text-3); font-weight: 500; }
         .tile.owed .n { color: var(--amber); }
+        .tile.stuck { border-color: var(--red-line); background: var(--red-soft); }
+        .tile.stuck .n { color: var(--red); }
+        .attn-list { display: flex; flex-direction: column; gap: 8px; }
+        .attn-item { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); cursor: pointer; text-align: left; color: var(--text); font: inherit; width: 100%; }
+        .attn-item:hover { background: var(--surface-2); }
+        .attn-item .n { font-size: var(--fs-xl); font-weight: 750; min-width: 38px; line-height: 1.1; }
+        .attn-item .t { flex: 1; min-width: 0; }
+        .attn-item .t b { font-weight: 600; }
+        .attn-item .t span { display: block; color: var(--text-3); font-size: var(--fs-xs); margin-top: 2px; }
+        .attn-item .sol { color: var(--text-2); font-size: var(--fs-sm); white-space: nowrap; }
+        .attn-item.hot { border-color: var(--amber-line); background: var(--amber-soft); }
+        .attn-item.hot.red { border-color: var(--red-line); background: var(--red-soft); }
+        .attn-item.hot.red .n { color: var(--red); }
+        .attn-item.hot:not(.red) .n { color: var(--amber); }
+        .attn-item.zero { opacity: .55; }
+        .user-link { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+        .user-link:hover { color: var(--accent-2); }
+        .drawer-back { position: fixed; inset: 0; background: rgba(0, 0, 0, .5); z-index: 60; display: none; }
+        .drawer-back.open { display: block; }
+        .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(480px, 100vw); background: var(--surface); border-left: 1px solid var(--line-2); z-index: 61; transform: translateX(100%); transition: transform .18s ease; display: flex; flex-direction: column; }
+        .drawer.open { transform: none; }
+        .drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+        .drawer-body { overflow-y: auto; padding: 14px 16px calc(24px + var(--safe-b, 0px)); flex: 1; }
+        .drawer-body h4 { margin: 18px 0 6px; font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); }
+        .drawer-body h4:first-child { margin-top: 0; }
+        .kv { display: grid; grid-template-columns: minmax(110px, 38%) 1fr; gap: 6px 12px; font-size: 13.5px; }
+        .kv > span:nth-child(odd) { color: var(--text-3); }
+        .kv > span { overflow-wrap: anywhere; }
+        .dtable { width: 100%; font-size: 12.5px; margin-top: 4px; }
+        .dtable th, .dtable td { padding: 6px 6px; white-space: nowrap; }
+        .drawer-scroll { overflow-x: auto; }
+        .bars text { fill: var(--text-3); font-size: 9px; }
+        .bars .val { fill: var(--text-2); }
+        .bars rect { fill: var(--accent); }
+        .bars rect.partial { opacity: .5; stroke: var(--accent); stroke-dasharray: 3 2; }
         .books-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 22px; }
         .books-grid .bt { font-weight: 650; margin-bottom: 6px; }
         td.books-cell { background: var(--inset); padding: 14px 16px; }
@@ -848,7 +883,79 @@
                 <div class="settings-container">
                     <div class="settings-section">
                         <div class="section-head">
-                            <div class="settings-section-title">Payment Records</div>
+                            <div class="settings-section-title">What to look at</div>
+                            <button onclick="loadLedger()" class="btn btn-secondary btn-sm">Refresh</button>
+                        </div>
+                        <div id="ledgerAttention" class="attn-list"><div class="muted">Loading...</div></div>
+                        <div id="ledgerConfig" class="hint" style="margin:10px 0 0;"></div>
+                    </div>
+                    <div class="settings-section">
+                        <div class="section-head">
+                            <div class="settings-section-title">Payments ledger</div>
+                            <select id="ledgerFilter" onchange="ledgerChatFilter = null; renderLedger()">
+                                <option value="all">All</option>
+                                <option value="paid">Paid</option>
+                                <option value="waiting">Waiting to collect</option>
+                                <option value="open">Open</option>
+                                <option value="expired">Expired</option>
+                                <option value="stuck">Stuck</option>
+                                <option value="underpaid">Underpaid</option>
+                            </select>
+                            <input type="text" id="ledgerSearch" placeholder="Search user, chat id, address" oninput="renderLedger()" style="height:34px;font-size:var(--fs-sm);min-width:0;flex:0 1 230px;">
+                            <button onclick="loadLedger(true)" class="btn btn-secondary btn-sm">Refresh</button>
+                            <span id="ledgerUpdated" class="meta"></span>
+                        </div>
+                        <p class="hint">One row per payment address the bot handed out, newest first. <b>On address now</b> is the live SOL balance of that address. <b>Waiting</b> = paid, not swept yet. <b>Stuck</b> = not confirmed by the bot, but money sits on the address (a late or odd-sized payment).</p>
+                        <div id="ledgerWarn" class="hint" style="display:none;color:var(--amber);"></div>
+                        <div id="ledgerChip" class="hint" style="display:none;"></div>
+                        <div id="ledgerTiles" class="tile-row"></div>
+                        <table id="ledgerTable" class="m-stack">
+                            <thead>
+                                <tr>
+                                    <th>User</th>
+                                    <th>Status</th>
+                                    <th class="r">Asked</th>
+                                    <th>Created</th>
+                                    <th>Paid</th>
+                                    <th class="r">On address now</th>
+                                    <th>Collected</th>
+                                    <th>Code</th>
+                                    <th>Address</th>
+                                </tr>
+                            </thead>
+                            <tbody id="ledgerBody">
+                                <tr><td colspan="9" style="text-align:center;color:#8a96a0;">Loading...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="settings-section">
+                        <div class="section-head">
+                            <div class="settings-section-title">Month by month</div>
+                        </div>
+                        <p class="hint">Money counts in the month it was confirmed. Requests, conversion and median time to pay are by the month the address was created. Churn = subscriptions that ran out that month with no renewal; active = subscriptions running at the end of the month. Both are rebuilt from the confirmed payments, so manual grants are not in them. Discount is estimated from each code's current percent. The newest month is partial.</p>
+                        <div id="monthlyChart"></div>
+                        <table id="monthlyTable" class="m-stack">
+                            <thead>
+                                <tr>
+                                    <th>Month</th>
+                                    <th class="r">Paid</th>
+                                    <th class="r">SOL</th>
+                                    <th class="r">New / renewal</th>
+                                    <th class="r">With a code</th>
+                                    <th class="r">Discount given</th>
+                                    <th class="r">Requests</th>
+                                    <th class="r">Paid of asked</th>
+                                    <th class="r">Median to pay</th>
+                                    <th class="r">Churned</th>
+                                    <th class="r">Active at end</th>
+                                </tr>
+                            </thead>
+                            <tbody id="monthlyBody"><tr><td colspan="11" style="text-align:center;color:#8a96a0;">Loading...</td></tr></tbody>
+                        </table>
+                    </div>
+                    <div class="settings-section">
+                        <div class="section-head">
+                            <div class="settings-section-title">Users: access and grants</div>
                             <select id="paymentsFilter" onchange="renderPaymentsTable()">
                                 <option value="all">All</option>
                                 <option value="pending">Pending</option>
@@ -888,6 +995,14 @@
                     </div>
                 </div>
             </div>
+            <div id="userDrawerBack" class="drawer-back" onclick="closeUser()"></div>
+            <aside id="userDrawer" class="drawer" aria-hidden="true">
+                <div class="drawer-head">
+                    <div id="userDrawerTitle" class="settings-section-title" style="margin:0;">User</div>
+                    <button onclick="closeUser()" class="btn btn-secondary btn-sm">Close</button>
+                </div>
+                <div id="userDrawerBody" class="drawer-body"></div>
+            </aside>
         </div>
 
         <!-- Website Tab: landing-site analytics + /start attribution -->
@@ -1072,6 +1187,17 @@
     <script>
         const API_BASE = window.location.origin;
         let isFirstLoad = true;
+        // Payments tab state and display constants (declared up here because the tab loads while the page boots)
+        let ledgerData = null, monthlyData = null, ledgerChatFilter = null;
+        const LEDGER_TINY_SOL = 0.0005;   // display only: below this, show 6 decimals instead of 4
+        const LEDGER_COLS = 9;
+        const ledgerEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const ledgerSol = n => n == null ? '?' : (Math.abs(n) < LEDGER_TINY_SOL && n !== 0 ? n.toFixed(6) : Number(n.toFixed(4)).toString());
+        const ledgerUtc = d => d ? new Date(d).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '';
+        const ledgerDay = d => d ? new Date(d).toISOString().slice(0, 10) : '—';
+        const ledgerDur = m => m == null ? '' : m < 1 ? '<1m' : m < 90 ? Math.round(m) + 'm' : m < 2880 ? (m / 60).toFixed(1).replace(/\.0$/, '') + 'h' : Math.round(m / 1440) + 'd';
+        const ledgerDays = d => d == null ? '—' : d >= 0 ? d.toFixed(1).replace(/\.0$/, '') + ' days left' : 'ended ' + Math.abs(d).toFixed(1).replace(/\.0$/, '') + ' days ago';
+        const ledgerCfg = () => (ledgerData && ledgerData.config) || (monthlyData && monthlyData.config) || null;
         let displayedNotificationIds = new Set();
 
         // Chain enum to DEXScreener URL mapping (single source of truth)
@@ -2273,7 +2399,243 @@
             const old = btn.textContent; btn.textContent = 'Copied'; setTimeout(() => { btn.textContent = old; }, 1200);
         }
 
+        // ---- Payments ledger (one row per payment address) ----
+        // Thresholds, names and the price all come from the backend's "config" object; nothing about money is hardcoded here.
+        function ledgerAgo(d) {
+            if (!d) return '—';
+            const sec = Math.max(0, (Date.now() - new Date(d).getTime()) / 1000);
+            return sec < 90 ? 'just now' : sec < 5400 ? Math.round(sec / 60) + 'm ago' : sec < 172800 ? Math.round(sec / 3600) + 'h ago' : Math.round(sec / 86400) + 'd ago';
+        }
+
+        async function loadLedger() {
+            const [l, m] = await Promise.allSettled([
+                fetch('/api/dashboard/payments/ledger').then(r => r.json()),
+                fetch('/api/dashboard/payments/monthly').then(r => r.json())
+            ]);
+            if (l.status === 'fulfilled' && l.value.rows) { ledgerData = l.value; renderLedger(); }
+            else {
+                console.error('Failed to load payments ledger', l.reason);
+                document.getElementById('ledgerBody').innerHTML = `<tr><td colspan="${LEDGER_COLS}" style="text-align:center;color:var(--red);">Could not load the ledger</td></tr>`;
+            }
+            if (m.status === 'fulfilled' && m.value.months) { monthlyData = m.value; renderMonthly(); }
+            else {
+                console.error('Failed to load monthly stats', m.reason);
+                document.getElementById('monthlyBody').innerHTML = '<tr><td colspan="11" style="text-align:center;color:var(--red);">Could not load the monthly stats</td></tr>';
+            }
+            if (ledgerCfg() && typeof paymentsData !== 'undefined' && paymentsData.length) renderPaymentsTable(); // grant buttons name the configured days
+        }
+
+        function renderConfigLine() {
+            const c = ledgerCfg();
+            document.getElementById('ledgerConfig').innerHTML = !c ? '' :
+                `<b>Settings in use:</b> price ${ledgerEsc(ledgerSol(c.priceSol))} SOL · ${c.subscriptionDays} days per payment · an address counts as empty at or under ${ledgerEsc(c.dustSol)} SOL · "ending soon" = ${c.expiringSoonDays} days · recent = last ${c.lookbackDays} days · balances cached ${c.balanceCacheSeconds} s${c.usdAvailable ? '' : ' · no SOL price is stored, so no USD'}`;
+        }
+
+        function renderAttention() {
+            const box = document.getElementById('ledgerAttention');
+            const items = (ledgerData && ledgerData.attention) || [];
+            const red = { stuck: 1, underpaid: 1 };
+            box.innerHTML = items.map((a, i) => `<button type="button" class="attn-item${a.count ? ' hot' : ' zero'}${red[a.key] && a.count ? ' red' : ''}" onclick="applyAttention(${i})">
+                <span class="n">${a.count}</span>
+                <span class="t"><b>${ledgerEsc(a.label)}</b><span>${ledgerEsc(a.hint)}</span></span>
+                ${a.sol != null && a.count ? `<span class="sol">${ledgerEsc(ledgerSol(a.sol))} SOL</span>` : ''}
+            </button>`).join('') || '<div class="muted">Nothing to show</div>';
+        }
+
+        function applyAttention(i) {
+            const a = ledgerData.attention[i];
+            const sel = document.getElementById('ledgerFilter');
+            document.getElementById('ledgerSearch').value = '';
+            if (a.chatIds) { sel.value = 'all'; ledgerChatFilter = { label: a.label, ids: new Set(a.chatIds), total: a.count }; }
+            else { sel.value = a.filter; ledgerChatFilter = null; }
+            renderLedger();
+            document.getElementById('ledgerTable').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+
+        function clearLedgerChat() { ledgerChatFilter = null; renderLedger(); }
+
+        function renderLedger() {
+            if (!ledgerData || !ledgerData.rows) return;
+            const s = ledgerData.summary, rows = ledgerData.rows, cfg = ledgerData.config, st = cfg.statuses;
+            renderConfigLine();
+            renderAttention();
+            const tile = (k, n, sub, cls) => `<div class="tile${cls ? ' ' + cls : ''}"><div class="k">${k}</div><div class="n">${n} <small>${sub}</small></div></div>`;
+            document.getElementById('ledgerTiles').innerHTML =
+                tile('Paid', s.paidCount, ledgerSol(s.paidSol) + ' SOL · ' + s.firstCount + ' first, ' + s.renewalCount + ' renewal') +
+                tile('Collected', s.collectedCount, '~' + ledgerSol(s.collectedSol) + ' SOL') +
+                tile('Waiting to collect', ledgerSol(s.waitingSol), 'SOL · ' + s.waitingCount + ' addresses', s.waitingCount > 0 ? 'owed' : '') +
+                tile('Open now', s.openCount, 'addresses') +
+                tile('Stuck', s.stuckCount, s.stuckCount ? ledgerSol(s.stuckSol) + ' SOL' : 'SOL', s.stuckCount > 0 ? 'stuck' : '');
+            const warn = document.getElementById('ledgerWarn');
+            warn.style.display = ledgerData.balancesOk ? 'none' : '';
+            warn.textContent = ledgerData.balancesOk ? '' : 'The Solana RPC did not answer for some addresses, so some balances show "?" or may be a little old.';
+            document.getElementById('ledgerUpdated').textContent = 'balances as of ' + ledgerUtc(ledgerData.balancesAt);
+
+            const chip = document.getElementById('ledgerChip');
+            chip.style.display = ledgerChatFilter ? '' : 'none';
+            chip.innerHTML = ledgerChatFilter ? `Showing the payments of ${ledgerChatFilter.total} user(s): <b>${ledgerEsc(ledgerChatFilter.label)}</b> <button class="btn btn-secondary btn-sm" onclick="clearLedgerChat()">Clear</button>` : '';
+
+            const f = document.getElementById('ledgerFilter').value;
+            const q = document.getElementById('ledgerSearch').value.trim().toLowerCase().replace(/^@/, '');
+            const list = rows.filter(r => {
+                if (f === 'paid' && r.status !== st.paid) return false;
+                if (f === 'waiting' && !(r.status === st.paid && r.collected === false)) return false;
+                if (f === 'open' && r.status !== st.open) return false;
+                if (f === 'expired' && r.status !== st.expired) return false;
+                if (f === 'stuck' && !r.stuck) return false;
+                if (f === 'underpaid' && !r.underpaid) return false;
+                if (ledgerChatFilter && !ledgerChatFilter.ids.has(r.chatId)) return false;
+                if (q && !((r.username || '').toLowerCase().includes(q) || (r.firstName || '').toLowerCase().includes(q) || String(r.chatId).includes(q) || (r.wallet || '').toLowerCase().includes(q))) return false;
+                return true;
+            });
+            const body = document.getElementById('ledgerBody');
+            if (!list.length) { body.innerHTML = `<tr><td colspan="${LEDGER_COLS}" class="m-empty" style="text-align:center;color:#8a96a0;">No payments match</td></tr>`; return; }
+
+            body.innerHTML = list.map(r => {
+                const user = `<span class="user-link" onclick="openUser(${r.chatId})">${r.username ? '@' + ledgerEsc(r.username) : ledgerEsc(r.firstName || 'unknown')}</span><br><span class="muted" style="font-size:11.5px;font-weight:450;">${r.chatId}</span>`;
+                const badge = r.stuck ? '<span class="badge badge-red">stuck</span>'
+                    : r.status === st.paid ? `<span class="badge badge-green">${ledgerEsc(st.paid)}</span>`
+                    : r.status === st.open ? `<span class="badge badge-amber">${ledgerEsc(st.open)} · ${ledgerDur(r.minutesLeft)} left</span>`
+                    : `<span class="badge badge-gray">${ledgerEsc(st.expired)}</span>`;
+                const paid = r.status === st.paid
+                    ? `<span title="${ledgerUtc(r.confirmedAt)}">${ledgerAgo(r.confirmedAt)}</span><br><span class="muted" style="font-size:11.5px;">paid in ${ledgerDur(r.minutesToPay)}${r.kind ? ' · ' + ledgerEsc(r.kind) : ''}</span>`
+                    : '—';
+                const bal = r.balanceSol == null ? '<span class="muted">?</span>' : r.balanceSol > cfg.dustSol ? `<b${r.stuck ? ' style="color:var(--red)"' : ''}>${ledgerSol(r.balanceSol)}</b>` : '<span class="muted">0</span>';
+                const col = r.status === st.paid
+                    ? (r.collected === true ? '<span class="badge badge-green plain">✓ collected</span>' : r.collected === false ? '<span class="badge badge-amber">waiting</span>' : '<span class="muted">?</span>')
+                    : r.stuck ? `<span class="badge badge-red">${r.underpaid ? 'underpaid' : 'money, not confirmed'}</span>` : '<span class="muted">—</span>';
+                const w = r.wallet || '';
+                const addr = `<a href="https://solscan.io/account/${encodeURIComponent(w)}" target="_blank" rel="noopener" title="${ledgerEsc(w)}">${ledgerEsc(w.slice(0, 6) + '...' + w.slice(-4))}</a> <button class="btn btn-secondary btn-sm" data-copy="${ledgerEsc(w)}" onclick="copyText(this.dataset.copy, this)">Copy</button>`;
+                return `<tr${r.stuck ? ' style="background:var(--red-soft)"' : ''}>
+                    <td class="m-lead">${user}</td>
+                    <td data-label="Status">${badge}</td>
+                    <td class="r nw" data-label="Asked">${ledgerSol(r.amountSol)} SOL</td>
+                    <td class="nw" data-label="Created" title="${ledgerUtc(r.createdAt)}">${ledgerAgo(r.createdAt)}</td>
+                    <td class="nw" data-label="Paid">${paid}</td>
+                    <td class="r nw" data-label="On address">${bal}</td>
+                    <td class="nw" data-label="Collected">${col}</td>
+                    <td class="nw" data-label="Code">${r.referralCode ? ledgerEsc(r.referralCode) : '—'}</td>
+                    <td class="nw mono" data-label="Address">${addr}</td>
+                </tr>`;
+            }).join('');
+        }
+
+        // ---- Month by month ----
+        function renderMonthly() {
+            if (!monthlyData || !monthlyData.months) return;
+            renderConfigLine();
+            const ms = monthlyData.months;
+            const pct = v => v == null ? '—' : v + '%';
+            document.getElementById('monthlyBody').innerHTML = ms.map(m => `<tr>
+                <td class="m-lead">${ledgerEsc(m.month)}${m.partial ? ' <span class="badge badge-gray plain">partial</span>' : ''}</td>
+                <td class="r nw" data-label="Paid">${m.paidCount}</td>
+                <td class="r nw" data-label="SOL">${ledgerSol(m.paidSol)}</td>
+                <td class="r nw" data-label="New / renewal">${m.newPayers} / ${m.renewals}</td>
+                <td class="r nw" data-label="With a code">${m.referralCount ? m.referralCount + ' · ' + ledgerSol(m.referralSol) + ' SOL' : '—'}</td>
+                <td class="r nw" data-label="Discount given">${m.discountSol ? '~' + ledgerSol(m.discountSol) + ' SOL' : '—'}</td>
+                <td class="r nw" data-label="Requests">${m.requests}</td>
+                <td class="r nw" data-label="Paid of asked">${pct(m.conversionPct)}</td>
+                <td class="r nw" data-label="Median to pay">${m.medianMinutesToPay == null ? '—' : ledgerDur(m.medianMinutesToPay)}</td>
+                <td class="r nw" data-label="Churned">${m.churned}</td>
+                <td class="r nw" data-label="Active at end">${m.activeAtEnd}</td>
+            </tr>`).join('');
+
+            // SOL per month, oldest on the left. Inline SVG, no library.
+            const asc = ms.slice().reverse();
+            const W = 360, H = 150, top = 16, bottom = 18, slot = W / asc.length, bw = slot * 0.66;
+            const max = Math.max(...asc.map(m => m.paidSol), 0) || 1;
+            const bars = asc.map((m, i) => {
+                const h = Math.max(m.paidSol > 0 ? 2 : 0, (H - top - bottom) * m.paidSol / max);
+                const x = i * slot + (slot - bw) / 2, y = H - bottom - h;
+                return `<g><title>${ledgerEsc(m.month)}: ${ledgerSol(m.paidSol)} SOL, ${m.paidCount} payments${m.partial ? ' (so far)' : ''}</title>
+                    <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="2" class="${m.partial ? 'partial' : ''}"/>
+                    ${m.paidSol > 0 ? `<text class="val" x="${(x + bw / 2).toFixed(1)}" y="${(y - 3).toFixed(1)}" text-anchor="middle">${ledgerEsc(Number(m.paidSol.toFixed(2)))}</text>` : ''}
+                    <text x="${(x + bw / 2).toFixed(1)}" y="${H - 5}" text-anchor="middle">${ledgerEsc(m.month.slice(5))}</text></g>`;
+            }).join('');
+            document.getElementById('monthlyChart').innerHTML = `<svg class="bars" viewBox="0 0 ${W} ${H}" role="img" aria-label="SOL paid per month" style="width:100%;max-width:480px;height:auto;display:block;margin:4px 0 8px;">${bars}</svg><div class="hint" style="margin:0 0 6px;">SOL paid per month (last ${ms.length}). Dashed bar = month still running.</div>`;
+        }
+
+        // ---- One user ----
+        async function openUser(chatId) {
+            const dr = document.getElementById('userDrawer'), back = document.getElementById('userDrawerBack');
+            const body = document.getElementById('userDrawerBody');
+            document.getElementById('userDrawerTitle').textContent = 'User ' + chatId;
+            body.innerHTML = '<div class="muted">Loading...</div>';
+            dr.classList.add('open'); back.classList.add('open'); dr.setAttribute('aria-hidden', 'false');
+            try {
+                const res = await fetch('/api/dashboard/payments/user/' + encodeURIComponent(chatId));
+                const d = await res.json();
+                if (!res.ok || !d.user) throw new Error(d.message || 'bad response');
+                body.innerHTML = renderUser(d);
+                document.getElementById('userDrawerTitle').textContent = d.user.username ? '@' + d.user.username : (d.user.firstName || 'User ' + chatId);
+            } catch (err) {
+                body.innerHTML = `<div style="color:var(--red);">Could not load this user: ${ledgerEsc(err.message)}</div>`;
+            }
+        }
+        function closeUser() {
+            document.getElementById('userDrawer').classList.remove('open');
+            document.getElementById('userDrawerBack').classList.remove('open');
+            document.getElementById('userDrawer').setAttribute('aria-hidden', 'true');
+        }
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') closeUser(); });
+
+        function renderUser(d) {
+            const c = d.config, st = c.statuses, u = d.user, a = d.access, t = d.totals;
+            const kv = rows => '<div class="kv">' + rows.map(([k, v]) => `<span>${ledgerEsc(k)}</span><span>${v}</span>`).join('') + '</div>';
+            const when = x => x ? `${ledgerEsc(ledgerUtc(x))} <span class="muted">(${ledgerAgo(x)})</span>` : '—';
+            let h = '<h4>Who</h4>' + kv([
+                ['Name', ledgerEsc(u.firstName || '—') + (u.username ? ' · @' + ledgerEsc(u.username) : '')],
+                ['Chat id', String(u.chatId)],
+                ['First seen', when(u.firstSeenAt)],
+                ['Last active (bot)', when(u.lastActiveAt)],
+                ['Last on website', d.activity && d.activity.lastWebAt ? when(d.activity.lastWebAt.replace(' ', 'T') + 'Z') : '—'],
+                ['Reachable', u.isActive == null ? '—' : u.isActive ? 'yes' : 'no (blocked or deleted)'],
+            ]);
+            h += '<h4>Access</h4>' + (a ? kv([
+                ['Now', ledgerEsc(a.state)],
+                ['Expires', a.isRN4L ? 'never (lifetime)' : a.expiresAt ? ledgerEsc(ledgerUtc(a.expiresAt)) + ' <span class="muted">(' + ledgerDays(a.daysLeft) + ')</span>' : '—'],
+            ]) : '<div class="muted">No user row</div>');
+            h += '<h4>Payments</h4>' + kv([
+                ['Paid in total', `${ledgerEsc(ledgerSol(t.paidSol))} SOL in ${t.paidCount} payment(s)`],
+                ['Addresses asked', String(t.requests)],
+                ['Last paid', t.lastPaidAt ? when(t.lastPaidAt) : 'never'],
+            ]);
+            if (d.payments.length) {
+                h += '<div class="drawer-scroll"><table class="dtable"><thead><tr><th>Created</th><th>Status</th><th class="r">SOL</th><th>Paid</th><th class="r">Now</th><th>Code</th><th>Address</th></tr></thead><tbody>' +
+                    d.payments.map(p => `<tr>
+                        <td class="nw" title="${ledgerUtc(p.createdAt)}">${ledgerDay(p.createdAt)}</td>
+                        <td class="nw">${ledgerEsc(p.status)}${p.kind ? ' · ' + ledgerEsc(p.kind) : ''}</td>
+                        <td class="r nw">${ledgerSol(p.amountSol)}</td>
+                        <td class="nw">${p.status === st.paid ? ledgerDay(p.confirmedAt) + ' (' + ledgerDur(p.minutesToPay) + ')' : '—'}</td>
+                        <td class="r nw">${p.balanceSol == null ? '?' : p.balanceSol > c.dustSol ? ledgerSol(p.balanceSol) : '0'}</td>
+                        <td>${p.referralCode ? ledgerEsc(p.referralCode) : '—'}</td>
+                        <td class="mono nw"><a href="https://solscan.io/account/${encodeURIComponent(p.wallet)}" target="_blank" rel="noopener">${ledgerEsc(p.wallet.slice(0, 4) + '...' + p.wallet.slice(-4))}</a></td>
+                    </tr>`).join('') + '</tbody></table></div>';
+            }
+            const r = d.referral;
+            h += '<h4>Referral</h4>' + (r ? kv([
+                ['Came in with code', r.usedCode ? ledgerEsc(r.usedCode) + (r.usedLabel ? ' (' + ledgerEsc(r.usedLabel) + (r.usedDiscountPercent != null ? ', ' + r.usedDiscountPercent + '% off' : '') + ')' : '') + (r.referredAt ? ' · ' + ledgerEsc(ledgerDay(r.referredAt)) : '') : 'none'],
+                ['Referred anyone', r.ownCodes.length ? ledgerEsc(String(r.broughtUsers)) + ' user(s) via ' + r.ownCodes.map(ledgerEsc).join(', ') + ' <span class="muted">(code matched by its label)</span>' : 'no code carries their name <span class="muted">(codes have no owner column, matched by label)</span>'],
+            ]) : '<div class="muted">—</div>');
+            const act = d.activity;
+            h += '<h4>Activity on the website</h4>';
+            if (act) {
+                const row = (k, x) => `<tr><td>${k}</td><td class="r">${x.feedOpens}</td><td class="r">${Math.round(x.feedSeconds / 60)} min</td><td class="r">${x.manageOpens}</td><td class="r">${x.actions}</td><td class="r">${x.clicks}</td></tr>`;
+                h += '<div class="drawer-scroll"><table class="dtable"><thead><tr><th></th><th class="r">Feed opens</th><th class="r">Time in feed</th><th class="r">Manage opens</th><th class="r">Actions</th><th class="r">Clicks</th></tr></thead><tbody>' + row('Last 7 days', act.last7) + row('Last 30 days', act.last30) + '</tbody></table></div>';
+                if (act.recent && act.recent.length) h += '<div class="hint" style="margin:8px 0 0;">Latest: ' + act.recent.map(x => ledgerEsc(x.kind) + (x.detail ? ' (' + ledgerEsc(String(x.detail).slice(0, 40)) + ')' : '') + ' ' + ledgerAgo(x.at.replace(' ', 'T') + 'Z')).join(' · ') + '</div>';
+            } else h += '<div class="muted">No activity data</div>';
+            const fo = d.follows;
+            h += '<h4>Following</h4>' + (fo ? kv([
+                ['Traders followed', String(fo.count)],
+                ['Latest follows', fo.traders.length ? fo.traders.map(x => ledgerEsc(x.handle) + ' <span class="muted">' + ledgerEsc(x.platform) + '</span>').join(', ') : '—'],
+                ['Chains on', fo.chainsEnabled.map(ledgerEsc).join(', ') || 'none'],
+                ['Chains off', fo.chainsDisabled.map(ledgerEsc).join(', ') || '—'],
+            ]) : '<div class="muted">—</div>');
+            return h;
+        }
+
         async function loadPayments() {
+            loadLedger();
             try {
                 const res = await fetch('/api/dashboard/payments');
                 const data = await res.json();
@@ -2312,8 +2674,9 @@
             const fmt = d => d ? new Date(d).toISOString().slice(0, 16).replace('T', ' ') : '—';
             const shortWallet = w => w ? w.slice(0, 6) + '...' + w.slice(-4) : '—';
 
+            const grantDays = (ledgerCfg() || {}).subscriptionDays || 30; // only used until the config arrives
             tbody.innerHTML = rows.map(p => {
-                const userDisplay = (p.username ? `@${p.username}` : p.firstName || '') + `<br><span class="muted" style="font-size:11.5px;font-weight:450;">${p.chatId}</span>`;
+                const userDisplay = `<span class="user-link" onclick="openUser(${p.chatId})">${p.username ? '@' + ledgerEsc(p.username) : ledgerEsc(p.firstName || '')}</span>` + `<br><span class="muted" style="font-size:11.5px;font-weight:450;">${p.chatId}</span>`;
                 const botDisplay = p.isOnNewBot
                     ? '<span class="badge badge-blue plain">New</span>'
                     : '<span class="badge badge-gray plain">Old</span>';
@@ -2327,7 +2690,7 @@
                     <td>${p.rnExpiresAt ? fmt(p.rnExpiresAt) : (p.expiresAt ? fmt(p.expiresAt) : '—')}</td>
                     <td>
                         <div class="row-actions">
-                            <button onclick="grantAccess(${p.chatId},false)" class="btn btn-secondary btn-sm" title="Grant 30 days of RN">RN 30d</button>
+                            <button onclick="grantAccess(${p.chatId},false)" class="btn btn-secondary btn-sm" title="Grant ${grantDays} days of RN">RN ${grantDays}d</button>
                             <button onclick="grantAccess(${p.chatId},true)" class="btn btn-primary btn-sm" title="Grant lifetime access (RN4L)">RN4L</button>
                             <button onclick="revokeAccess(${p.chatId})" class="btn btn-danger btn-sm btn-push">Revoke</button>
                         </div>
@@ -2337,7 +2700,7 @@
         }
 
         async function grantAccess(chatId, isRN4L) {
-            if (!confirm(`Grant ${isRN4L ? 'lifetime (RN4L)' : '30-day RN'} access to ${chatId}?`)) return;
+            if (!confirm(`Grant ${isRN4L ? 'lifetime (RN4L)' : ((ledgerCfg() || {}).subscriptionDays || 30) + '-day RN'} access to ${chatId}?`)) return;
             try {
                 const res = await fetch('/api/dashboard/payments/grant', {
                     method: 'POST',

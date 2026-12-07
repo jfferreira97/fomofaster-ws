@@ -14,6 +14,8 @@ public class PaymentPollerService : BackgroundService
 
     private const string SolanaRpcUrl = "https://api.mainnet-beta.solana.com";
     private const long LamportsPerSol = 1_000_000_000;
+    // How many days before the end of a paid subscription the renewal reminder goes out (the dashboard uses the same number).
+    public const int RenewalReminderDays = 3;
 
     // chatId → wallet public key for active pending payments (refreshed each poll cycle)
     public ConcurrentDictionary<long, string> PendingWalletCache { get; } = new();
@@ -67,7 +69,8 @@ public class PaymentPollerService : BackgroundService
         var appConfig = scope.ServiceProvider.GetRequiredService<AppConfigService>();
 
         var priceSol = await appConfig.GetSubscriptionPriceSolAsync();
-        TelegramService.SubscribeFooter = $"Full ticker, size and contract: /subscribe ({Money(priceSol)} SOL / 30 days)";
+        var subDays = await appConfig.GetSubscriptionDaysAsync();
+        TelegramService.SubscribeFooter = $"Full ticker, size and contract: /subscribe ({Money(priceSol)} SOL / {subDays} days)";
 
         var now = DateTime.UtcNow;
         var pending = await dbContext.PendingPayments
@@ -105,7 +108,7 @@ public class PaymentPollerService : BackgroundService
                 var grantAt = DateTime.UtcNow;
                 // Stack on top of any time still left, so paying early never loses days.
                 var start = user.RNExpiresAt is DateTime current && current > grantAt ? current : grantAt;
-                var expiresAt = start.AddDays(30);
+                var expiresAt = start.AddDays(subDays);
 
                 // Claim the payment row and grant access in ONE transaction. The claim only succeeds for a row that is
                 // still unconfirmed, so a second poller (restart / deploy overlap) cannot grant the same payment twice,
@@ -128,7 +131,7 @@ public class PaymentPollerService : BackgroundService
 
                 await _telegramService.SendPlainMessageAsync(
                     payment.ChatId,
-                    $"✅ Payment received, thank you. Full access is on until {UtcText(expiresAt)} (30 days).\n\nFrom your next alert you'll see the full ticker, buy size and contract. It doesn't renew by itself; I'll remind you 3 days before it ends. Adjust who you follow: /site"
+                    $"✅ Payment received, thank you. Full access is on until {UtcText(expiresAt)} ({subDays} days).\n\nFrom your next alert you'll see the full ticker, buy size and contract. It doesn't renew by itself; I'll remind you 3 days before it ends. Adjust who you follow: /site"
                 );
 
                 _logger.LogInformation("RN access granted for ChatId={ChatId}, wallet={Wallet}, until {Until}", payment.ChatId, payment.WalletPublicKey, expiresAt);
@@ -164,11 +167,12 @@ public class PaymentPollerService : BackgroundService
         try { await scope.ServiceProvider.GetRequiredService<ActiveUserCache>().RefreshNowAsync(); } catch { /* next scheduled refresh will catch up */ }
 
         var price = Money(await appConfig.GetSubscriptionPriceSolAsync());
+        var subDays = await appConfig.GetSubscriptionDaysAsync();
         foreach (var chatId in chats)
         {
             await _telegramService.SendPlainMessageAsync(
                 chatId,
-                $"Your GROUPCHAT access has ended. Alerts continue, with the ticker, buy size, contract and trade links hidden.\n\n{price} SOL gets you 30 more days: /subscribe"
+                $"Your GROUPCHAT access has ended. Alerts continue, with the ticker, buy size, contract and trade links hidden.\n\n{price} SOL gets you {subDays} more days: /subscribe"
             );
         }
         _logger.LogInformation("Revoked {Count} expired RN subscriptions", expired.Count);
@@ -196,11 +200,12 @@ public class PaymentPollerService : BackgroundService
 
         var appConfig = scope.ServiceProvider.GetRequiredService<AppConfigService>();
         var price = Money(await appConfig.GetSubscriptionPriceSolAsync());
+        var subDays = await appConfig.GetSubscriptionDaysAsync();
         foreach (var chatId in chats)
         {
             await _telegramService.SendPlainMessageAsync(
                 chatId,
-                $"Your free trial has ended.\n\nAlerts still arrive, but the ticker, buy size, contract and trade links are now hidden.\n\nFull access, plus the playbook on every trader, is {price} SOL for 30 days, no auto-renew. /subscribe gives you a payment address."
+                $"Your free trial has ended.\n\nAlerts still arrive, but the ticker, buy size, contract and trade links are now hidden.\n\nFull access, plus the playbook on every trader, is {price} SOL for {subDays} days, no auto-renew. /subscribe gives you a payment address."
             );
         }
         _logger.LogInformation("Notified {Count} user(s) their trial expired", justExpired.Count);
@@ -245,12 +250,13 @@ public class PaymentPollerService : BackgroundService
             .ToListAsync();
 
         var renewing = await db.Users.AsNoTracking()
-            .Where(u => u.IsActive && u.IsRegisteredNurse && !u.IsRN4L && u.RNExpiresAt != null && u.RNExpiresAt > now && u.RNExpiresAt < now.AddDays(3))
+            .Where(u => u.IsActive && u.IsRegisteredNurse && !u.IsRN4L && u.RNExpiresAt != null && u.RNExpiresAt > now && u.RNExpiresAt < now.AddDays(RenewalReminderDays))
             .Select(u => new { u.ChatId, u.RNExpiresAt })
             .ToListAsync();
 
         var priceSol = await appConfig.GetSubscriptionPriceSolAsync();
         var price = Money(priceSol);
+        var subDays = await appConfig.GetSubscriptionDaysAsync();
 
         foreach (var u in trialUsers)
         {
@@ -259,7 +265,7 @@ public class PaymentPollerService : BackgroundService
             if (!await ClaimReminderAsync(db, u.ChatId, "trial", ends.ToString("yyyyMMddHHmm"))) continue;
             budget--;
             await _telegramService.SendPlainMessageAsync(u.ChatId,
-                $"Your free trial ends soon.\n\nAfter that, alerts keep coming but the ticker, buy size, contract and trade links are hidden.\n\nTo keep the full version and unlock the playbook on every trader: {price} SOL for 30 days, no auto-renew. /subscribe");
+                $"Your free trial ends soon.\n\nAfter that, alerts keep coming but the ticker, buy size, contract and trade links are hidden.\n\nTo keep the full version and unlock the playbook on every trader: {price} SOL for {subDays} days, no auto-renew. /subscribe");
         }
 
         foreach (var u in renewing)
@@ -270,8 +276,8 @@ public class PaymentPollerService : BackgroundService
             if (!await ClaimReminderAsync(db, u.ChatId, oneDay ? "renew1" : "renew3", ends.ToString("yyyyMMdd"))) continue;
             budget--;
             await _telegramService.SendPlainMessageAsync(u.ChatId, oneDay
-                ? $"Your full access ends tomorrow ({UtcText(ends)}).\n\nRenewing adds 30 days on top of what you have left: {price} SOL. /subscribe"
-                : $"Your full access ends in about 3 days ({UtcText(ends)}).\n\nRenewing adds 30 days on top of what you have left, so nothing is lost: {price} SOL. /subscribe");
+                ? $"Your full access ends tomorrow ({UtcText(ends)}).\n\nRenewing adds {subDays} days on top of what you have left: {price} SOL. /subscribe"
+                : $"Your full access ends in about 3 days ({UtcText(ends)}).\n\nRenewing adds {subDays} days on top of what you have left, so nothing is lost: {price} SOL. /subscribe");
         }
 
         // Abandoned checkout: someone opened /subscribe, got an address and has not paid. One plain nudge 2 to 20 hours
