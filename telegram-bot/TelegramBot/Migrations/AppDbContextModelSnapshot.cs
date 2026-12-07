@@ -338,6 +338,9 @@ namespace TelegramBot.Migrations
                     b.Property<string>("ReferralCode")
                         .HasColumnType("TEXT");
 
+                    b.Property<decimal?>("SolPriceUsd")
+                        .HasColumnType("decimal(18,4)");
+
                     b.Property<string>("WalletPrivateKey")
                         .IsRequired()
                         .HasMaxLength(200)

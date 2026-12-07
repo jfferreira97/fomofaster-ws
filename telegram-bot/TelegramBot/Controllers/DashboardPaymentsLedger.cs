@@ -46,7 +46,8 @@ public partial class DashboardController
         lookbackDays = ExpiredLookbackDays,
         monthsShown = MonthsShown,
         balanceCacheSeconds = RpcCacheSeconds,
-        usdAvailable = false, // no SOL price is stored anywhere in the app, so there is no USD value to show
+        usdAvailable = true, // each confirmed payment stores the SOL/USD price of its confirmation (SolPriceUsd)
+        solUsdNow = await HttpContext.RequestServices.GetRequiredService<SolPriceService>().GetNowAsync(),
         statuses = new { paid = StatusPaid, open = StatusOpen, expired = StatusExpired },
         kinds = new { first = KindFirst, renewal = KindRenewal }
     };
@@ -110,15 +111,19 @@ public partial class DashboardController
         finally { LedgerLock.Release(); }
     }
 
-    private sealed record PayRow(int Id, long ChatId, string Wallet, decimal AmountSol, string? Code, DateTime CreatedAt, DateTime ExpiresAt, bool Paid, DateTime? ConfirmedAt);
+    private sealed record PayRow(int Id, long ChatId, string Wallet, decimal AmountSol, string? Code, DateTime CreatedAt, DateTime ExpiresAt, bool Paid, DateTime? ConfirmedAt, decimal? SolUsd)
+    {
+        // Dollars the payment was worth when it was confirmed; null when unpaid or the price is not known yet.
+        public decimal? Usd => Paid && SolUsd != null ? Math.Round(AmountSol * SolUsd.Value, 2) : null;
+    }
 
     private async Task<List<PayRow>> LoadPayRowsAsync(long? chatId = null)
     {
         // Never select the private key.
         var q = _dbContext.PendingPayments.AsNoTracking().AsQueryable();
         if (chatId != null) q = q.Where(p => p.ChatId == chatId);
-        var list = await q.Select(p => new { p.Id, p.ChatId, p.WalletPublicKey, p.AmountSol, p.ReferralCode, p.CreatedAt, p.ExpiresAt, p.IsConfirmed, p.ConfirmedAt }).ToListAsync();
-        return list.Select(p => new PayRow(p.Id, p.ChatId, p.WalletPublicKey, p.AmountSol, p.ReferralCode, Utc(p.CreatedAt), Utc(p.ExpiresAt), p.IsConfirmed, Utc(p.ConfirmedAt))).ToList();
+        var list = await q.Select(p => new { p.Id, p.ChatId, p.WalletPublicKey, p.AmountSol, p.ReferralCode, p.CreatedAt, p.ExpiresAt, p.IsConfirmed, p.ConfirmedAt, p.SolPriceUsd }).ToListAsync();
+        return list.Select(p => new PayRow(p.Id, p.ChatId, p.WalletPublicKey, p.AmountSol, p.ReferralCode, Utc(p.CreatedAt), Utc(p.ExpiresAt), p.IsConfirmed, Utc(p.ConfirmedAt), p.SolPriceUsd)).ToList();
     }
 
     // The id of each user's earliest confirmed payment = their first payment; later ones are renewals.
@@ -160,6 +165,8 @@ public partial class DashboardController
                     firstName = u?.FirstName,
                     wallet = p.Wallet,
                     amountSol = p.AmountSol,
+                    solPriceUsd = p.SolUsd,
+                    amountUsd = p.Usd,
                     referralCode = p.Code,
                     createdAt = p.CreatedAt,
                     expiresAt = p.ExpiresAt,
@@ -181,6 +188,8 @@ public partial class DashboardController
             {
                 paidCount = paidRows.Count,
                 paidSol = paidRows.Sum(r => r.amountSol),
+                paidUsd = paidRows.Sum(r => r.amountUsd ?? 0m),
+                paidUsdMissing = paidRows.Count(r => r.amountUsd == null),
                 firstCount = paidRows.Count(r => r.kind == KindFirst),
                 renewalCount = paidRows.Count(r => r.kind == KindRenewal),
                 collectedCount = paidRows.Count(r => r.collected == true),
@@ -291,6 +300,8 @@ public partial class DashboardController
                     partial,
                     paidCount = paid.Count,
                     paidSol = paid.Sum(p => p.AmountSol),
+                    paidUsd = paid.Sum(p => p.Usd ?? 0m),
+                    paidUsdMissing = paid.Count(p => p.Usd == null),
                     newPayers = paid.Count(p => firstIds.TryGetValue(p.ChatId, out var fid) && fid == p.Id),
                     renewals = paid.Count(p => !(firstIds.TryGetValue(p.ChatId, out var fid) && fid == p.Id)),
                     referralCount = withCode.Count,
@@ -332,7 +343,7 @@ public partial class DashboardController
                 long? lamports = bal.TryGetValue(p.Wallet, out var l) ? l : null;
                 return new
                 {
-                    id = p.Id, wallet = p.Wallet, amountSol = p.AmountSol, referralCode = p.Code,
+                    id = p.Id, wallet = p.Wallet, amountSol = p.AmountSol, solPriceUsd = p.SolUsd, amountUsd = p.Usd, referralCode = p.Code,
                     createdAt = p.CreatedAt, expiresAt = p.ExpiresAt, confirmedAt = p.ConfirmedAt,
                     status = StatusOf(p, now),
                     minutesToPay = p.Paid && p.ConfirmedAt != null ? Math.Round((p.ConfirmedAt.Value - p.CreatedAt).TotalMinutes, 1) : (double?)null,
@@ -431,6 +442,7 @@ public partial class DashboardController
                 {
                     paidCount = paidOnes.Count,
                     paidSol = paidOnes.Sum(p => p.AmountSol),
+                    paidUsd = paidOnes.Sum(p => p.Usd ?? 0m),
                     requests = payments.Count,
                     lastPaidAt = lastPaid,
                     lastPaidDaysAgo = lastPaid == null ? (double?)null : Math.Round((now - lastPaid.Value).TotalDays, 1)

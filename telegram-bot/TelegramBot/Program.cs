@@ -79,6 +79,8 @@ builder.Services.AddHostedService(provider => provider.GetRequiredService<Trader
 // share the same DB/services, only /start's IsOnNewBot flip differs between them.
 builder.Services.AddHostedService<TelegramBotPollingService>(); // primary bot, default params
 builder.Services.AddHostedService<DeprecatedTelegramBotPollingService>(); // distinct type so the host doesn't collapse it with the primary registration above
+builder.Services.AddSingleton<SolPriceService>(); // SOL/USD, stored on each payment when it is confirmed
+builder.Services.AddHttpClient(SolPriceService.HttpClientName);
 builder.Services.AddSingleton<PaymentPollerService>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<PaymentPollerService>()); // Solana payment polling + subscription expiry
 builder.Services.AddSingleton<ConfluenceService>();

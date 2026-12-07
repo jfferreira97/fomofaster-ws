@@ -44,6 +44,7 @@ public class PaymentPollerService : BackgroundService
                 await RevokeExpiredSubscriptionsAsync();
                 await NotifyExpiredTrialsAsync();
                 await SendRemindersAsync();
+                await BackfillSolPricesAsync();
             }
             catch (Exception ex)
             {
@@ -52,6 +53,12 @@ public class PaymentPollerService : BackgroundService
 
             await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
         }
+    }
+
+    private async Task BackfillSolPricesAsync()
+    {
+        using var scope = _serviceProvider.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<SolPriceService>().BackfillAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>());
     }
 
     private static string Money(decimal v) => v.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
@@ -105,6 +112,8 @@ public class PaymentPollerService : BackgroundService
                     continue;
                 }
 
+                // What the SOL was worth when it arrived (null if no price source answers; the backfill fills it later).
+                var solUsd = await scope.ServiceProvider.GetRequiredService<SolPriceService>().GetNowAsync();
                 var grantAt = DateTime.UtcNow;
                 // Stack on top of any time still left, so paying early never loses days.
                 var start = user.RNExpiresAt is DateTime current && current > grantAt ? current : grantAt;
@@ -116,7 +125,7 @@ public class PaymentPollerService : BackgroundService
                 await using var tx = await dbContext.Database.BeginTransactionAsync();
                 var claimed = await dbContext.PendingPayments
                     .Where(p => p.Id == payment.Id && !p.IsConfirmed)
-                    .ExecuteUpdateAsync(s => s.SetProperty(p => p.IsConfirmed, true).SetProperty(p => p.ConfirmedAt, (DateTime?)grantAt));
+                    .ExecuteUpdateAsync(s => s.SetProperty(p => p.IsConfirmed, true).SetProperty(p => p.ConfirmedAt, (DateTime?)grantAt).SetProperty(p => p.SolPriceUsd, solUsd));
                 if (claimed == 0) { await tx.RollbackAsync(); continue; }
 
                 user.IsRegisteredNurse = true;
