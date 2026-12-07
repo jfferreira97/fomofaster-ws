@@ -61,6 +61,17 @@ public class ChainSettingsService : IChainSettingsService
         return true;
     }
 
+    public async Task<bool> SetMinValueUsdAsync(int userId, Chain chain, decimal? minValueUsd)
+    {
+        var setting = await GetOrCreateAsync(userId, chain);
+        setting.MinValueUsd = minValueUsd;
+        await _dbContext.SaveChangesAsync();
+        _cache.Upsert(setting);
+
+        _logger.LogInformation("User {UserId} set chain {Chain} MinValueUsd={MinValueUsd}", userId, chain, minValueUsd);
+        return true;
+    }
+
     public async Task<bool> SetTrendingDisabledAsync(int userId, Chain chain, bool disabled)
     {
         var setting = await GetOrCreateAsync(userId, chain);

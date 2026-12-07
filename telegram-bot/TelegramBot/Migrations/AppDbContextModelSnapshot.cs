@@ -844,6 +844,9 @@ namespace TelegramBot.Migrations
                     b.Property<int?>("MinTokenAgeMinutes")
                         .HasColumnType("INTEGER");
 
+                    b.Property<decimal?>("MinValueUsd")
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<bool>("TrendingDisabled")
                         .HasColumnType("INTEGER");
 

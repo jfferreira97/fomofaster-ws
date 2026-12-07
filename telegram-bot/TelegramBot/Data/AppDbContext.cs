@@ -192,6 +192,7 @@ public class AppDbContext : DbContext
             entity.Property(e => e.Chain).IsRequired().HasConversion<string>();
             entity.Property(e => e.IsDisabled).IsRequired();
             entity.Property(e => e.MinMarketCap).HasColumnType("decimal(18,2)");
+            entity.Property(e => e.MinValueUsd).HasColumnType("decimal(18,2)");
             entity.Property(e => e.TrendingDisabled).IsRequired();
 
             entity.HasOne(e => e.User)

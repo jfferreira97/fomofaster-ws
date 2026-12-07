@@ -242,6 +242,10 @@ public class TelegramService : ITelegramService
                     if (!chainSettings.TryGetValue(u.Id, out var setting)) return true;
                     if (setting.IsDisabled) return false;
                     if (notificationType == NotificationType.CUSTOM_Trending && setting.TrendingDisabled) return false;
+                    // per-chain minimum trade size: like the per-trader one, only for trade-like alerts with a known dollar amount
+                    if (setting.MinValueUsd.HasValue && usdAmount.HasValue
+                        && notificationType is NotificationType.Buy or NotificationType.Sell or NotificationType.Callout
+                        && usdAmount.Value < (double)setting.MinValueUsd.Value) return false;
                     if (setting.MinMarketCap.HasValue && marketCap is double cap && cap > 0)   // 0 = FOMO's "unknown"
                         return cap >= (double)setting.MinMarketCap.Value;
                     return true;

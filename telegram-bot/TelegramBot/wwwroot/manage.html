@@ -298,6 +298,7 @@
     .chip-grid.cols-2 { grid-template-columns: 1fr 1fr; }
     .chip-grid.cols-3 { grid-template-columns: 1.25fr 1fr 0.8fr; }
     .chip-grid.cols-4 { grid-template-columns: minmax(104px, 1.3fr) minmax(62px, .95fr) minmax(52px, .8fr) 54px; }
+    .chip-grid.cols-5 { grid-template-columns: minmax(100px, 1.3fr) minmax(50px, .75fr) minmax(60px, .9fr) minmax(50px, .8fr) 52px; }
     #chainGrid .chip { white-space: nowrap; font-size: 12.5px; padding: 6px 5px; }
     .field-row select { background: var(--panel-2, #111821); color: var(--text); border: 1px solid var(--line, #202a35); border-radius: 8px; padding: 6px 8px; font-size: 13px; }
     .chip-head { margin-bottom: 5px; }
@@ -766,6 +767,7 @@
         .topbar .whoami { display: none; }
         #chainGrid .chip { font-size: 11.5px; padding: 6px 2px; }
         .chip-grid.cols-4 { grid-template-columns: minmax(96px, 1.3fr) minmax(56px, .9fr) minmax(48px, .8fr) 52px; }
+        .chip-grid.cols-5 { grid-template-columns: minmax(88px, 1.3fr) minmax(42px, .7fr) minmax(52px, .9fr) minmax(42px, .75fr) 44px; gap: 3px; }
     }
 
     /* ====================================================================================================
@@ -899,7 +901,7 @@
     .panel-title { color: #e8ebf1; }
     .chip-head .tip-icon { text-transform: none; font-family: 'Manrope', system-ui, sans-serif; }
     .chip-head .tip { text-transform: none; letter-spacing: normal; white-space: normal; font: 500 12px/1.45 'Manrope', system-ui, sans-serif; color: #e8ebf1; }
-    .chip-head > span:nth-child(2) .tip { left: 0; right: auto; }   /* Min MCap: open rightward, the left edge clipped it */
+    .chip-head > span:nth-child(2) .tip, .chip-head > span:nth-child(3) .tip { left: 0; right: auto; }   /* Min $ and Min MCap: open rightward, the left edge clipped them */
 
     /* A switched-off toggle is muted, as the feed's off chips; its state glyph greyed. */
     #settingsGrid .chip:not(.on), #generalGrid .chip:not(.on), #chainGrid .chip[data-action="toggle"]:not(.on), #chainGrid .chip[data-action="trend"]:not(.on) { color: #808a9c; }
@@ -1111,10 +1113,14 @@
                         <div class="panel-title">⛓ Chain Settings</div>
                     </div>
                     <div class="panel-body">
-                        <div class="chip-grid cols-4 chip-head">
+                        <div class="chip-grid cols-5 chip-head">
                             <span class="tip-anchor">Chain
                                 <i class="tip-icon inline" tabindex="0" role="button" aria-label="What does the chain button do?" aria-describedby="tip-chain">i</i>
                                 <span class="tip" role="tooltip" id="tip-chain">Tap to turn that chain on or off entirely. Off means no alerts from it at all.</span>
+                            </span>
+                            <span class="tip-anchor">Min $
+                                <i class="tip-icon inline" tabindex="0" role="button" aria-label="What is the minimum trade size?" aria-describedby="tip-minusd">i</i>
+                                <span class="tip" role="tooltip" id="tip-minusd">Tap and type the smallest buy or sell you want alerts for on that chain, for every trader: 50, 500, 1k. Smaller trades are skipped. Empty = no minimum. A trader's own Min $ still applies on top.</span>
                             </span>
                             <span class="tip-anchor">Min MCap
                                 <i class="tip-icon inline" tabindex="0" role="button" aria-label="What is the minimum market cap?" aria-describedby="tip-mcap">i</i>
@@ -1821,8 +1827,9 @@ async function loadChains() {
 function renderChains() {
     const grid = document.getElementById('chainGrid');
     grid.innerHTML = currentChains.map(c => `
-        <div class="chip-grid cols-4">
+        <div class="chip-grid cols-5">
             <button class="chip ${!c.isDisabled ? 'on' : ''}" data-chain="${c.chain}" data-action="toggle">${c.isDisabled ? '🔴' : '🟢'} ${c.chain}</button>
+            <button class="chip" data-chain="${c.chain}" data-action="minusd" ${c.minValueUsd == null ? 'style="color:var(--text-dim)"' : ''}>${c.minValueUsd == null ? 'Any' : '$' + capText(c.minValueUsd)}</button>
             <button class="chip" data-chain="${c.chain}" data-action="mcap">Min: ${formatMcap(c.minMarketCap)}</button>
             <button class="chip" data-chain="${c.chain}" data-action="age" ${c.minTokenAgeMinutes == null ? 'title="Uses your general setting" style="color:var(--text-dim)"' : ''}>${c.minTokenAgeMinutes == null ? (currentSettings && currentSettings.minTokenAgeMinutes > 0 ? ageLabel(currentSettings.minTokenAgeMinutes) : 'Default') : ageLabel(c.minTokenAgeMinutes)}</button>
             <button class="chip ${!c.trendingDisabled ? 'on' : ''}" data-chain="${c.chain}" data-action="trend">🔥 ${c.trendingDisabled ? '🔴' : '🟢'}</button>
@@ -1840,6 +1847,40 @@ function onChainButtonClick(e) {
     if (action === 'trend') return toggleChainTrending(chain);
     if (action === 'mcap') return editChainMcap(btn, chain);
     if (action === 'age') return editChainAge(btn, chain);
+    if (action === 'minusd') return editChainMinUsd(btn, chain);
+}
+
+// Smallest buy/sell (USD) alerted on a chain, for every trader. Typed like the market caps: 50, 1k, $2.5k. Empty or 0 = no minimum.
+function editChainMinUsd(btn, chain) {
+    const current = currentChains.find(c => c.chain === chain);
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.inputMode = 'decimal';
+    input.className = 'chip';
+    input.placeholder = 'Any';
+    input.value = current.minValueUsd != null ? capText(current.minValueUsd) : '';
+    btn.replaceWith(input);
+    input.focus();
+    input.select();
+
+    let committed = false;
+    const commit = async () => {
+        if (committed) return;
+        committed = true;
+        const v = parseCap(input.value);
+        if (Number.isNaN(v)) { showToast('Type an amount like 50, 500 or 1k', 2500, { key: 'chain', kind: 'err' }); renderChains(); return; }
+        const want = v ? v : null;
+        if (want === (current.minValueUsd ?? null)) { renderChains(); return; }
+        current.minValueUsd = want;
+        renderChains();
+        const res = await fetch(`${API}/api/manage/chains/minvalue`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ chain, minValueUsd: want })
+        }).catch(() => null);
+        chainSaved(res, want == null ? `${chain}: alerts for any trade size` : `${chain}: only trades of $${capText(want)} or more`, `Couldn't save the ${chain} minimum trade size.`);
+    };
+    input.addEventListener('blur', commit);
+    input.addEventListener('keydown', ev => { if (ev.key === 'Enter') input.blur(); if (ev.key === 'Escape') { committed = true; renderChains(); } });
 }
 
 // A chain save's answer: a named toast, or on a failure the server's copy of the chains back on the page.

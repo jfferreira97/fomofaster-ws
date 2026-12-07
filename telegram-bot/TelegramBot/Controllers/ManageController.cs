@@ -511,7 +511,8 @@ public class ManageController : ControllerBase
                 isDisabled = s?.IsDisabled ?? false,
                 minMarketCap = s?.MinMarketCap,
                 trendingDisabled = s?.TrendingDisabled ?? false,
-                minTokenAgeMinutes = s?.MinTokenAgeMinutes
+                minTokenAgeMinutes = s?.MinTokenAgeMinutes,
+                minValueUsd = s?.MinValueUsd
             };
         });
 
@@ -561,6 +562,23 @@ public class ManageController : ControllerBase
 
         await _chainSettingsService.SetMinTokenAgeAsync(user.Id, request.Chain, request.MinTokenAgeMinutes is int m ? Math.Clamp(m, 0, 129_600) : null);
         return Ok(new { status = "success" });
+    }
+
+    // Minimum trade size in USD for one chain (buys, sells, callouts). Null or 0 = no minimum.
+    [HttpPost("chains/minvalue")]
+    public async Task<IActionResult> SetChainMinValueUsd([FromBody] SetChainMinValueUsdRequest request)
+    {
+        var (user, error) = await ResolveSubscriberAsync();
+        if (user == null) return error!;
+
+        if (!IsValidChain(request.Chain))
+            return BadRequest(new { status = "error", message = "Unknown chain" });
+        if (request.MinValueUsd is decimal v && (v < 0 || v > 1_000_000_000m))
+            return BadRequest(new { status = "error", message = "Amount out of range" });
+
+        var value = request.MinValueUsd is decimal d && d > 0 ? Math.Round(d, 2) : (decimal?)null;
+        await _chainSettingsService.SetMinValueUsdAsync(user.Id, request.Chain, value);
+        return Ok(new { status = "success", minValueUsd = value });
     }
 
     [HttpPost("chains/trending")]
@@ -863,6 +881,7 @@ public record SetMinMarketCapRequest(int TraderId, decimal? MinMarketCap);
 public record SetChainDisabledRequest(Chain Chain, bool Disabled);
 public record SetChainMinMarketCapRequest(Chain Chain, decimal? MinMarketCap);
 public record SetChainMinTokenAgeRequest(Chain Chain, int? MinTokenAgeMinutes);
+public record SetChainMinValueUsdRequest(Chain Chain, decimal? MinValueUsd);
 public record SetChainTrendingDisabledRequest(Chain Chain, bool Disabled);
 public record SuggestTraderItem(string Handle, Platform Platform);
 public record SuggestTraderRequest(List<SuggestTraderItem> Items);

@@ -12,4 +12,5 @@ public interface IChainSettingsService
     Task<bool> SetMinMarketCapAsync(int userId, Chain chain, decimal? minMarketCap);
     Task<bool> SetTrendingDisabledAsync(int userId, Chain chain, bool disabled);
     Task<bool> SetMinTokenAgeAsync(int userId, Chain chain, int? minTokenAgeMinutes);
+    Task<bool> SetMinValueUsdAsync(int userId, Chain chain, decimal? minValueUsd);
 }

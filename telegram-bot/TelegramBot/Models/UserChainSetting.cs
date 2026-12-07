@@ -22,5 +22,9 @@ public class UserChainSetting
     // even if the user has a general one.
     public int? MinTokenAgeMinutes { get; set; }
 
+    // Minimum trade size in USD on this chain: Buy/Sell/Callout alerts with a known dollar amount under it are not sent. Null = no minimum.
+    // Same rule as UserTrader.MinValueUsd, but for every trader on the chain at once.
+    public decimal? MinValueUsd { get; set; }
+
     public User User { get; set; } = null!;
 }
