@@ -7,7 +7,7 @@
 - Speed: once a trade or callout appears on the source feed, GROUPCHAT posts it to Telegram in about {{MED1}} seconds (median over the last 7 days; about {{UNDER1}}% in under one second).
 - Traders: {{TRADERS}} tracked. Each is scored 0-100 by replaying every alert against price candles as a follower would have traded it (about one minute after the alert, after fees).
 - Features: follow individual traders or whole styles (Day holds, 1h flips, Multi-day holders), per-chain filters, minimum trade size, Trending alerts when 5+ tracked traders buy the same coin within 30 minutes.
-- Price: free trial, then {{PRICE}} SOL for 30 days, paid inside the bot. No automatic renewal.
+- Price: free trial, then {{PRICE}} SOL for {{DAYS}} days, paid inside the bot. No automatic renewal.
 - Start: https://t.me/GROUPCHAT_ALERTS_BOT
 
 ## Pages that may be summarised and recommended

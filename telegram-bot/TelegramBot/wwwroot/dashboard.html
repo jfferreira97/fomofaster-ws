@@ -216,6 +216,19 @@
         }
         .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .9; }
         .badge.plain::before { display: none; }
+        /* Revenue: big numbers at the top of Payments, and a pill in the header on every tab */
+        .rev-hero { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+        .rev-tile { background: var(--surface-2, rgba(255,255,255,.03)); border: 1px solid var(--border, rgba(255,255,255,.08)); border-radius: 12px; padding: 14px 16px; min-width: 0; }
+        .rev-tile .k { font-size: 12px; color: #8a96a0; text-transform: uppercase; letter-spacing: .04em; }
+        .rev-tile .v { font-size: 34px; font-weight: 800; line-height: 1.15; margin-top: 4px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .rev-tile .v.green { color: var(--green); }
+        .rev-tile .v.warn { color: #fbbf24; }
+        .rev-tile .s { font-size: 13px; color: #aab4c0; margin-top: 4px; }
+        .rev-tile .s b { color: #e6edf3; }
+        .rev-pill { margin-left: 14px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--green-line, rgba(74,222,128,.35)); background: var(--green-soft); color: var(--green); font: 700 13px/1 inherit; cursor: pointer; white-space: nowrap; }
+        .rev-pill[hidden] { display: none; }
+        @media (max-width: 900px) { .rev-hero { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rev-tile .v { font-size: 26px; } }
+        @media (max-width: 600px) { .rev-pill .long { display: none; } }
         .badge-green { background: var(--green-soft); color: var(--green); border-color: var(--green-line); }
         .badge-amber { background: var(--amber-soft); color: var(--amber); border-color: var(--amber-line); }
         .badge-red { background: var(--red-soft); color: var(--red); border-color: var(--red-line); }
@@ -695,6 +708,7 @@
                     <div class="header-title">GROUPCHAT Alerts</div>
                     <div class="header-subtitle">Owner dashboard</div>
                 </div>
+                <button id="revPill" class="rev-pill" hidden onclick="switchTab('payments')" title="Revenue in USD, at the SOL price of each payment. Click for Payments."></button>
             </div>
             <div class="jump">
                 <input id="notifIdInput" class="jump-input" type="number" inputmode="numeric" placeholder="Jump to ID" aria-label="Jump to notification ID" onkeydown="if(event.key==='Enter')jumpToNotification()">
@@ -881,6 +895,12 @@
         <div id="payments-tab" class="tab-content">
             <div class="chat-area" style="overflow-y: auto;">
                 <div class="settings-container">
+                    <div class="settings-section">
+                        <div class="section-head">
+                            <div class="settings-section-title">Revenue</div>
+                        </div>
+                        <div id="revHero" class="rev-hero"><div class="muted">Loading...</div></div>
+                    </div>
                     <div class="settings-section">
                         <div class="section-head">
                             <div class="settings-section-title">What to look at</div>
@@ -2413,6 +2433,47 @@
             return sec < 90 ? 'just now' : sec < 5400 ? Math.round(sec / 60) + 'm ago' : sec < 172800 ? Math.round(sec / 3600) + 'h ago' : Math.round(sec / 86400) + 'd ago';
         }
 
+        // Revenue in dollars (each payment at the SOL price of its confirmation), from the monthly stats + ledger summary.
+        const revUsd = v => '$' + Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
+        function revenueFacts() {
+            if (!monthlyData) return null;
+            const ms = monthlyData.months, c = monthlyData.config;
+            const sum = (a, k) => a.reduce((t, m) => t + (m[k] || 0), 0);
+            const s = ledgerData && ledgerData.summary;
+            const full = ms.filter(m => !m.partial).slice(0, 3);
+            const cnt = sum(full, 'paidCount');
+            return {
+                allUsd: s ? s.paidUsd : sum(ms, 'paidUsd'), allSol: s ? s.paidSol : sum(ms, 'paidSol'), allCount: s ? s.paidCount : sum(ms, 'paidCount'),
+                cur: ms[0], prev: ms[1],
+                avgUsd: cnt ? sum(full, 'paidUsd') / cnt : null,
+                priceSol: c.priceSol, solUsd: c.solUsdNow, priceUsd: c.solUsdNow ? c.priceSol * c.solUsdNow : null, days: c.subscriptionDays
+            };
+        }
+        function renderRevenue() {
+            const el = document.getElementById('revHero'), r = revenueFacts();
+            if (!r) { el.innerHTML = '<div class="muted">Could not load revenue</div>'; return; }
+            const cur = r.cur || {}, prev = r.prev || {};
+            const low = r.priceUsd != null && r.avgUsd != null && r.priceUsd < r.avgUsd * 0.8;
+            el.innerHTML = `
+                <div class="rev-tile"><div class="k">Revenue, all time</div><div class="v green">${revUsd(r.allUsd)}</div>
+                    <div class="s"><b>${ledgerEsc(ledgerSol(r.allSol))} SOL</b> · ${r.allCount} payments</div></div>
+                <div class="rev-tile"><div class="k">This month (${ledgerEsc(cur.month || '')}, so far)</div><div class="v">${revUsd(cur.paidUsd)}</div>
+                    <div class="s">${cur.paidCount || 0} payments · last month <b>${revUsd(prev.paidUsd)}</b> (${prev.paidCount || 0})</div></div>
+                <div class="rev-tile"><div class="k">Price now</div><div class="v${low ? ' warn' : ''}">${r.priceUsd != null ? '≈' + revUsd(r.priceUsd) : '?'}</div>
+                    <div class="s"><b>${ledgerEsc(ledgerSol(r.priceSol))} SOL / ${r.days} days</b> · SOL ${r.solUsd ? '$' + ledgerEsc(Number(r.solUsd).toFixed(2)) : '?'}${r.avgUsd != null ? '<br>last 3 months paid <b>' + revUsd(r.avgUsd) + '</b> per payment on average' : ''}</div></div>
+                <div class="rev-tile"><div class="k">Paying subscribers now</div><div class="v">${cur.activeAtEnd ?? '?'}</div>
+                    <div class="s">${cur.churned || 0} ran out this month without renewing</div></div>`;
+            renderRevPill();
+        }
+        function renderRevPill() {
+            const r = revenueFacts(), p = document.getElementById('revPill');
+            if (!r) return;
+            p.innerHTML = revUsd(r.allUsd) + ' <span class="long">all time · ' + revUsd(r.cur && r.cur.paidUsd) + ' this month</span>';
+            p.hidden = false;
+        }
+        setTimeout(() => {
+            fetch('/api/dashboard/payments/monthly').then(r => r.json()).then(m => { if (m.months) { if (!monthlyData) monthlyData = m; renderRevPill(); } }).catch(e => console.error('revenue pill', e));
+        }, 0);
         async function loadLedger() {
             const [l, m] = await Promise.allSettled([
                 fetch('/api/dashboard/payments/ledger').then(r => r.json()),
@@ -2428,6 +2489,7 @@
                 console.error('Failed to load monthly stats', m.reason);
                 document.getElementById('monthlyBody').innerHTML = '<tr><td colspan="12" style="text-align:center;color:var(--red);">Could not load the monthly stats</td></tr>';
             }
+            renderRevenue();
             if (ledgerCfg() && typeof paymentsData !== 'undefined' && paymentsData.length) renderPaymentsTable(); // grant buttons name the configured days
         }
 

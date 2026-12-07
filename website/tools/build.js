@@ -25,7 +25,10 @@ function cheapFacts() {
   const rawPrice = num(q("select Value from AppConfigs where Key='SubscriptionPriceSol'"));
   if (!(rawPrice > 0)) throw new Error('SubscriptionPriceSol missing or invalid');
   const traders = num(q('select count(*) from Traders'));
-  return { PRICE: String(+rawPrice.toFixed(3)), TRADERS: fmtInt(Math.floor(traders / 100) * 100) + '+' };
+  // Subscription length, the setting the dashboard Config tab edits (AppConfigs.SubscriptionDays, 30 when unset).
+  const rawDays = num(q("select Value from AppConfigs where Key='SubscriptionDays'"));
+  const days = rawDays > 0 ? Math.round(rawDays) : 30;
+  return { PRICE: String(+rawPrice.toFixed(3)), DAYS: String(days), PERIOD: days === 30 ? "a month" : `per ${days} days`, TRADERS: fmtInt(Math.floor(traders / 100) * 100) + '+' };
 }
 
 function speedFacts() {
@@ -93,7 +96,7 @@ function step(forceSpeed) {
   }
   fs.writeFileSync(STATE, JSON.stringify(facts, null, 1));
   const n = render(facts);
-  if (n) log(`rewrote ${n} file(s): price ${facts.PRICE} SOL, traders ${facts.TRADERS}`);
+  if (n) log(`rewrote ${n} file(s): price ${facts.PRICE} SOL / ${facts.DAYS} days, traders ${facts.TRADERS}`);
 }
 
 if (process.argv.includes('--watch')) {

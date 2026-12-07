@@ -56,9 +56,9 @@
       "url": "https://groupchat-bot.tech/",
       "image": "https://groupchat-bot.tech/og.png",
       "screenshot": "https://groupchat-bot.tech/shot-alerts.jpg",
-      "description": "Telegram alerts of what top FOMO (fomo.family) and Pump.fun traders are doing: buys, sells, theses and callouts, with contract addresses and one-tap links. It sends alerts only and does not trade for you. Free trial, then {{PRICE}} SOL for 30 days.",
+      "description": "Telegram alerts of what top FOMO (fomo.family) and Pump.fun traders are doing: buys, sells, theses and callouts, with contract addresses and one-tap links. It sends alerts only and does not trade for you. Free trial, then {{PRICE}} SOL for {{DAYS}} days.",
       "featureList": ["Buys, sells, theses and callouts from FOMO and Pump.fun traders", "A playbook and follower-based score for every trader", "Filters by chain and minimum trade size", "Contract address and one-tap links in every alert"],
-      "offers": { "@type": "Offer", "price": "{{PRICE}}", "priceCurrency": "SOL", "description": "30 days, paid in the bot, no automatic renewal. A free trial comes first." },
+      "offers": { "@type": "Offer", "price": "{{PRICE}}", "priceCurrency": "SOL", "description": "{{DAYS}} days, paid in the bot, no automatic renewal. A free trial comes first." },
       "publisher": { "@id": "https://groupchat-bot.tech/#org" }
     },
     {
@@ -75,7 +75,7 @@
       "mainEntity": [
         { "@type": "Question", "name": "How fast are the alerts?", "acceptedAnswer": { "@type": "Answer", "text": "Once a trade or callout shows up on FOMO's or Pump.fun's feed, GROUPCHAT posts it to Telegram in about {{MED1}} seconds. Over the last 7 days the median was {{MED2}} s for FOMO and {{PUMP_MED2}} s for Pump.fun, and about {{UNDER1}}% of alerts were posted in under a second." } },
         { "@type": "Question", "name": "Which chains and platforms?", "acceptedAnswer": { "@type": "Answer", "text": "FOMO activity on Solana, BNB Chain, Base, Ethereum, Monad, Robinhood Chain and Arc, plus Pump.fun callouts. You can filter by chain." } },
-        { "@type": "Question", "name": "What happens after the free trial?", "acceptedAnswer": { "@type": "Answer", "text": "Alerts become limited: the ticker, buy size, contract address and trade links are hidden until you subscribe. Subscribing is {{PRICE}} SOL for 30 days, paid in the bot with /subscribe, and it never renews automatically." } },
+        { "@type": "Question", "name": "What happens after the free trial?", "acceptedAnswer": { "@type": "Answer", "text": "Alerts become limited: the ticker, buy size, contract address and trade links are hidden until you subscribe. Subscribing is {{PRICE}} SOL for {{DAYS}} days, paid in the bot with /subscribe, and it never renews automatically." } },
         { "@type": "Question", "name": "Does it trade for me?", "acceptedAnswer": { "@type": "Answer", "text": "No. It only sends alerts. You decide and trade yourself." } },
         { "@type": "Question", "name": "Do you ask for my wallet keys?", "acceptedAnswer": { "@type": "Answer", "text": "Never. You sign in with Telegram, and the bot never asks for a private key or seed phrase. Anyone who does is not us." } }
       ]
@@ -350,7 +350,7 @@
       <table class="vs">
         <thead><tr><th></th><th class="us">GROUPCHAT</th><th>Paid FOMO alert services</th><th>Copy-trade bots</th></tr></thead>
         <tbody>
-          <tr><th>Price</th><td class="us"><b>{{PRICE}} SOL</b> a month, flat</td><td>$99+ a month</td><td>A cut of every trade</td></tr>
+          <tr><th>Price</th><td class="us"><b>{{PRICE}} SOL</b> {{PERIOD}}, flat</td><td>$99+ a month</td><td>A cut of every trade</td></tr>
           <tr><th>Coverage</th><td class="us">FOMO and Pump.fun, 7 chains</td><td>FOMO only</td><td>Their own picks</td></tr>
           <tr><th>A playbook on every trader</th><td class="us">Yes. Who to follow, why, and how to play them</td><td>No</td><td>No</td></tr>
           <tr><th>Control over every trader</th><td class="us">Yes. Mute, size and style, trader by trader</td><td>No</td><td>No</td></tr>
@@ -392,7 +392,7 @@
   <div class="wrap">
     <h2 class="label rv" style="margin-bottom:26px"><b>05</b> &nbsp;Price</h2>
     <div class="price rv">
-      <div class="big">{{PRICE}} SOL<small>/ 30 days</small><div class="usd">all of it, one flat price</div></div>
+      <div class="big">{{PRICE}} SOL<small>/ {{DAYS}} days</small><div class="usd">all of it, one flat price</div></div>
       <p><b>Enjoy your free trial first.</b> Full alerts. Then pay in SOL, in the bot or right here on the site. It doesn't renew on its own. <a href="/manage?pay=1" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dim);white-space:nowrap">Subscribe now</a></p>
       <a class="btn" href="https://t.me/GROUPCHAT_ALERTS_BOT?start=web_pricing">Free trial on Telegram</a>
     </div>
@@ -405,7 +405,7 @@
     <div class="faq rv">
       <details><summary>How fast are the alerts?</summary><p>Once a trade or callout shows up on FOMO's or Pump.fun's feed, GROUPCHAT posts it to Telegram in about {{MED1}} seconds. Over the last 7 days the median was {{MED2}} s for FOMO and {{PUMP_MED2}} s for Pump.fun, and about {{UNDER1}}% of alerts were posted in under a second.</p></details>
       <details><summary>Which chains and platforms?</summary><p>FOMO activity on Solana, BNB Chain, Base, Ethereum, Monad, Robinhood Chain and Arc, plus Pump.fun callouts. You can filter by chain.</p></details>
-      <details><summary>What happens after the free trial?</summary><p>Alerts become limited: the ticker, buy size, contract address and trade links are hidden until you subscribe. Subscribing is {{PRICE}} SOL for 30 days, paid in the bot with /subscribe, and it never renews automatically.</p></details>
+      <details><summary>What happens after the free trial?</summary><p>Alerts become limited: the ticker, buy size, contract address and trade links are hidden until you subscribe. Subscribing is {{PRICE}} SOL for {{DAYS}} days, paid in the bot with /subscribe, and it never renews automatically.</p></details>
       <details><summary>Does it trade for me?</summary><p>No. It only sends alerts. You decide and trade yourself.</p></details>
       <details><summary>Do you ask for my wallet keys?</summary><p>Never. You sign in with Telegram, and the bot never asks for a private key or seed phrase. Anyone who does is not us.</p></details>
     </div>
