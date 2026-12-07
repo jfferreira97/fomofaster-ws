@@ -116,9 +116,10 @@
        second, page-level scroll. Below 900px the columns stack and the page scrolls
        normally, which is the right behaviour on a phone. */
     @media (min-width: 901px) {
+        .console { grid-template-columns: minmax(362px, 400px) minmax(0, 1fr); }
         /* Hidden state comes from the inline style="display:none" in the markup, which
            still wins over this until showApp() clears it. */
-        #appScreen { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+        #appScreen { position: fixed; inset: 0; display: flex; flex-direction: column; overflow: hidden; }
         .wrap { flex: 1; min-height: 0; display: flex; padding-bottom: 14px; }
         /* minmax(0, 1fr) is load-bearing: a default auto row sizes to the TALLEST column,
            so the rail grew past the viewport and got clipped by the overflow:hidden above
@@ -298,8 +299,9 @@
     .chip-grid.cols-2 { grid-template-columns: 1fr 1fr; }
     .chip-grid.cols-3 { grid-template-columns: 1.25fr 1fr 0.8fr; }
     .chip-grid.cols-4 { grid-template-columns: minmax(104px, 1.3fr) minmax(62px, .95fr) minmax(52px, .8fr) 54px; }
-    .chip-grid.cols-5 { grid-template-columns: minmax(100px, 1.3fr) minmax(50px, .75fr) minmax(60px, .9fr) minmax(50px, .8fr) 52px; }
-    #chainGrid .chip { white-space: nowrap; font-size: 12.5px; padding: 6px 5px; }
+    .chip-grid.cols-5 { grid-template-columns: minmax(94px, 1.45fr) minmax(54px, .9fr) minmax(64px, 1fr) minmax(50px, .8fr) minmax(46px, .65fr); }
+    #chainGrid .chip { white-space: nowrap; font-size: 12.5px; padding: 6px 3px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .chip-grid.cols-5 > * { min-width: 0; }
     .field-row select { background: var(--panel-2, #111821); color: var(--text); border: 1px solid var(--line, #202a35); border-radius: 8px; padding: 6px 8px; font-size: 13px; }
     .chip-head { margin-bottom: 5px; }
     .chip-head span {
@@ -738,7 +740,6 @@
     @supports (zoom: 1) {
         @media (min-width: 901px) {
             html { zoom: 0.8; }
-            #appScreen { height: calc(100vh / 0.8); }
             .wrap { max-width: 2100px; }
         }
     }
@@ -748,7 +749,11 @@
         .console > .panel .trader-scroll { flex: 1; min-height: 0; max-height: none; }
         /* At 80% the small text got too small: give it back some size. */
         .chip { font-size: 13.5px; }
-        .chip-head span { font-size: 11px; white-space: nowrap; letter-spacing: .03em; }
+        .chip-head span { font-size: 12px; white-space: nowrap; letter-spacing: 0; padding-left: 0; }
+        #chainGrid .chip { font-size: 12.5px; }
+        #chainGrid [data-action="toggle"] { font-size: 12px; padding-left: 2px; padding-right: 2px; }
+        .chip-head.cols-5 .tip-anchor { gap: 3px; }
+        .chip-head.cols-5 .tip-icon { width: 12px; height: 12px; font-size: 8.5px; flex: none; }
         .field-row .field-hint { font-size: 12px; }
         .pnl-cell small { font-size: 11px; }
         .trader-table .peak-time { font-size: 12px; }
@@ -765,9 +770,10 @@
     }
     @media (max-width: 480px) {
         .topbar .whoami { display: none; }
-        #chainGrid .chip { font-size: 11.5px; padding: 6px 2px; }
+        #chainGrid .chip { font-size: 11px; padding: 6px 1px; }
+        .chip-head.cols-5 span { font-size: 10px; }
         .chip-grid.cols-4 { grid-template-columns: minmax(96px, 1.3fr) minmax(56px, .9fr) minmax(48px, .8fr) 52px; }
-        .chip-grid.cols-5 { grid-template-columns: minmax(88px, 1.3fr) minmax(42px, .7fr) minmax(52px, .9fr) minmax(42px, .75fr) 44px; gap: 3px; }
+        .chip-grid.cols-5 { grid-template-columns: minmax(100px, 1.6fr) minmax(44px, .75fr) minmax(56px, .95fr) minmax(46px, .8fr) minmax(44px, .65fr); gap: 3px; }
     }
 
     /* ====================================================================================================
@@ -901,7 +907,8 @@
     .panel-title { color: #e8ebf1; }
     .chip-head .tip-icon { text-transform: none; font-family: 'Manrope', system-ui, sans-serif; }
     .chip-head .tip { text-transform: none; letter-spacing: normal; white-space: normal; font: 500 12px/1.45 'Manrope', system-ui, sans-serif; color: #e8ebf1; }
-    .chip-head > span:nth-child(2) .tip, .chip-head > span:nth-child(3) .tip { left: 0; right: auto; }   /* Min $ and Min MCap: open rightward, the left edge clipped them */
+    .chip-head > span:nth-child(2) .tip, .chip-head > span:nth-child(3) .tip { left: -90px; right: auto; max-width: min(210px, 70vw); }   /* Min $ and Min MCap: open rightward but pulled back so the panel edge does not clip them */
+    .chip-head > span:nth-child(4) .tip, .chip-head > span:nth-child(5) .tip { max-width: min(210px, 62vw); }
 
     /* A switched-off toggle is muted, as the feed's off chips; its state glyph greyed. */
     #settingsGrid .chip:not(.on), #generalGrid .chip:not(.on), #chainGrid .chip[data-action="toggle"]:not(.on), #chainGrid .chip[data-action="trend"]:not(.on) { color: #808a9c; }
@@ -1120,11 +1127,11 @@
                             </span>
                             <span class="tip-anchor">Min $
                                 <i class="tip-icon inline" tabindex="0" role="button" aria-label="What is the minimum trade size?" aria-describedby="tip-minusd">i</i>
-                                <span class="tip" role="tooltip" id="tip-minusd">Tap and type the smallest buy or sell you want alerts for on that chain, for every trader: 50, 500, 1k. Smaller trades are skipped. Empty = no minimum. A trader's own Min $ still applies on top.</span>
+                                <span class="tip" role="tooltip" id="tip-minusd">The smallest buy or sell you get alerted on for that chain, for every trader. Tap and type 50, 500, 1k. Empty = no minimum. A trader with their own Min $ in the Traders list uses theirs instead (the trader's value wins).</span>
                             </span>
                             <span class="tip-anchor">Min MCap
                                 <i class="tip-icon inline" tabindex="0" role="button" aria-label="What is the minimum market cap?" aria-describedby="tip-mcap">i</i>
-                                <span class="tip" role="tooltip" id="tip-mcap">Tap to set a market-cap floor for that chain — you'll only be alerted on tokens at or above it. Blank means no minimum.</span>
+                                <span class="tip" role="tooltip" id="tip-mcap">Tap to set a market-cap floor for that chain: you only get alerted on tokens at or above it. Blank = no minimum. A trader with their own Min MCap uses theirs instead (the trader's value wins).</span>
                             </span>
                             <span class="tip-anchor">Age
                                 <i class="tip-icon inline" tabindex="0" role="button" aria-label="What is the token age setting for a chain?" aria-describedby="tip-chainage">i</i>
@@ -1181,8 +1188,8 @@
                                     <th class="num" data-sort="cap"><button type="button" class="th-sort" title="Median marketcap for their calls/theses">Avg MC <span class="sort-ind"></span></button></th>
                                     <th class="num" data-sort="pnl"><button type="button" class="th-sort" title="Pump traders: pump.fun's 30-day PnL for their wallet. FOMO traders: realized profit since we added them, counted from their trades.">PnL <span class="sort-ind"></span></button></th>
                                     <th class="num" data-sort="alerts"><button type="button" class="th-sort" title="Average alerts per day you would get from this trader">Alerts/day <span class="sort-ind"></span></button></th>
-                                    <th class="num" data-sort="min"><button type="button" class="th-sort" title="Only alert me on their transactions of at least this size">Min $ <span class="sort-ind"></span></button></th>
-                                    <th class="num" data-sort="minmc"><button type="button" class="th-sort" title="Only alert me on their coins at or above this market cap (buys, sells, calls, theses). Type 50k, 1.2m or a plain number. Alerts without a market cap always come through.">Min MCap <span class="sort-ind"></span></button></th>
+                                    <th class="num" data-sort="min"><button type="button" class="th-sort" title="Only alert me on their transactions of at least this size. Their value overrides the chain's Min $ from Chain settings.">Min $ <span class="sort-ind"></span></button></th>
+                                    <th class="num" data-sort="minmc"><button type="button" class="th-sort" title="Only alert me on their coins at or above this market cap (buys, sells, calls, theses). Type 50k, 1.2m or a plain number. Alerts without a market cap always come through. Their value overrides the chain's Min MCap from Chain settings.">Min MCap <span class="sort-ind"></span></button></th>
                                     <th class="chk pin-r" data-sort="follow"><button type="button" class="th-sort">Follow <span class="sort-ind"></span></button></th>
                                 </tr>
                             </thead>

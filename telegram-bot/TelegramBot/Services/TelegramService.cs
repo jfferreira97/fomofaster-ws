@@ -242,11 +242,14 @@ public class TelegramService : ITelegramService
                     if (!chainSettings.TryGetValue(u.Id, out var setting)) return true;
                     if (setting.IsDisabled) return false;
                     if (notificationType == NotificationType.CUSTOM_Trending && setting.TrendingDisabled) return false;
+                    // The chain's floors are the general rule; a follower who set their own floor for THIS trader (Min $ / Min MCap in the
+                    // Traders list) already got it applied above, and it wins over the chain's (owner's call, 2026-12-07: the more specific wins).
+                    var own = followerThresholds.GetValueOrDefault(u.Id);
                     // per-chain minimum trade size: like the per-trader one, only for trade-like alerts with a known dollar amount
-                    if (setting.MinValueUsd.HasValue && usdAmount.HasValue
+                    if (setting.MinValueUsd.HasValue && own.MinValueUsd is null && usdAmount.HasValue
                         && notificationType is NotificationType.Buy or NotificationType.Sell or NotificationType.Callout
                         && usdAmount.Value < (double)setting.MinValueUsd.Value) return false;
-                    if (setting.MinMarketCap.HasValue && marketCap is double cap && cap > 0)   // 0 = FOMO's "unknown"
+                    if (setting.MinMarketCap.HasValue && own.MinMarketCap is null && marketCap is double cap && cap > 0)   // 0 = FOMO's "unknown"
                         return cap >= (double)setting.MinMarketCap.Value;
                     return true;
                 }).ToList();
