@@ -208,7 +208,20 @@ public partial class DashboardController
             var subUsers = await _dbContext.Users.AsNoTracking().Where(u => !u.IsRN4L && u.RNExpiresAt != null)
                 .Select(u => new { u.ChatId, u.RNExpiresAt }).ToListAsync();
             var expiringIds = subUsers.Where(u => u.RNExpiresAt > now && u.RNExpiresAt <= soonEnd).Select(u => u.ChatId).ToList();
-            var lapsedIds = subUsers.Where(u => u.RNExpiresAt <= now && u.RNExpiresAt >= lookback).Select(u => u.ChatId).ToList();
+            // Lapsed: the bot clears RNExpiresAt when it revokes an expired sub, so the end date is rebuilt from the payments
+            // (each adds subDays, stacked on time still left), skipping anyone who has access again or has lifetime.
+            var hasAccessNow = subUsers.Where(u => u.RNExpiresAt > now).Select(u => u.ChatId).ToHashSet();
+            var lifetime = (await _dbContext.Users.AsNoTracking().Where(u => u.IsRN4L).Select(u => u.ChatId).ToListAsync()).ToHashSet();
+            var lapsedIds = payments.Where(p => p.Paid && p.ConfirmedAt != null).GroupBy(p => p.ChatId)
+                .Select(g =>
+                {
+                    DateTime? end = null;
+                    foreach (var p in g.OrderBy(p => p.ConfirmedAt))
+                        end = (end != null && end > p.ConfirmedAt ? end.Value : p.ConfirmedAt!.Value).AddDays(subDays);
+                    return (Chat: g.Key, End: end!.Value);
+                })
+                .Where(x => x.End <= now && x.End >= lookback && !hasAccessNow.Contains(x.Chat) && !lifetime.Contains(x.Chat))
+                .Select(x => x.Chat).ToList();
             var everPaid = payments.Where(p => p.Paid).Select(p => p.ChatId).ToHashSet();
             var neverPaidIds = payments.Where(p => p.CreatedAt >= lookback && !everPaid.Contains(p.ChatId)).Select(p => p.ChatId).Distinct().ToList();
             var underRows = rows.Where(r => r.underpaid).ToList();
@@ -359,6 +372,14 @@ public partial class DashboardController
             if (u != null)
             {
                 var exp = Utc(u.RNExpiresAt);
+                if (exp == null && !u.IsRN4L && paidOnes.Count > 0)
+                {
+                    // Revoked subs have RNExpiresAt cleared: rebuild when the paid time ran out from the payments.
+                    DateTime? end = null;
+                    foreach (var p in paidOnes.Where(p => p.ConfirmedAt != null).OrderBy(p => p.ConfirmedAt))
+                        end = (end != null && end > p.ConfirmedAt ? end.Value : p.ConfirmedAt!.Value).AddDays(subDays);
+                    exp = end;
+                }
                 access = new
                 {
                     state = u.IsRN4L ? "lifetime" : u.IsRegisteredNurse && exp > now ? "paid" : u.TrialExpiresAt > now ? "trial" : "none",
