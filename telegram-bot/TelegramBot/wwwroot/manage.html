@@ -173,21 +173,163 @@
         padding: 7px 15px; font-size: 12.5px; font-weight: 800; cursor: pointer; font-family: inherit;
     }
     .sub-btn:hover { filter: brightness(1.08); }
-    .modal-card.pay { width: 420px; text-align: center; padding: 26px 24px 22px; }
-    .pay-eyebrow { font-size: 11px; letter-spacing: .12em; color: var(--text-dim); font-weight: 700; }
-    .pay-price { font-size: 46px; font-weight: 800; letter-spacing: -.03em; margin: 8px 0 0; line-height: 1.1; }
-    .pay-price small { font-size: 16px; color: var(--text-dim); font-weight: 600; margin-left: 6px; letter-spacing: 0; }
-    .pay-sub { color: var(--text-dim); font-size: 13px; margin-top: 4px; }
-    .pay-list { text-align: left; margin: 20px 4px 22px; display: grid; gap: 10px; font-size: 13px; color: var(--text); }
-    .pay-list div::before { content: '✓'; color: var(--good); font-weight: 800; margin-right: 10px; }
-    .pay-cta {
-        display: block; width: 100%; background: var(--accent); color: #1a1305; border: 0; border-radius: var(--radius);
-        padding: 13px 16px; font-size: 14.5px; font-weight: 800; cursor: pointer; font-family: inherit;
-        text-decoration: none; text-align: center;
+    /* ---- Buttons that react to the cursor: magnetic pull, a fill that sweeps in on hover, a shine, a ripple on click ---- */
+    .fx {
+        position: relative; overflow: hidden; isolation: isolate;
+        transform: translate(var(--tx, 0px), var(--ty, 0px)) scale(var(--sc, 1));
+        transition: transform .28s cubic-bezier(.22,1,.36,1), box-shadow .25s, filter .15s, border-color .15s, color .15s;
+        -webkit-tap-highlight-color: transparent;
     }
-    .pay-cta:hover { filter: brightness(1.08); }
-    .pay-cta[disabled] { opacity: .6; cursor: default; }
-    .pay-cta.alt { background: transparent; color: var(--text); border: 1px solid var(--border); font-weight: 600; margin-top: 8px; }
+    .fx::before {            /* fill: sweeps in from the left while hovered */
+        content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+        background: rgba(10,14,19,.12); transform: scaleX(0); transform-origin: left center;
+        transition: transform .5s cubic-bezier(.22,1,.36,1);
+    }
+    .fx::after {             /* shine: a soft light that follows the pointer */
+        content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: 0;
+        background: radial-gradient(130px circle at var(--px, 50%) var(--py, 50%), rgba(120,140,175,.38), transparent 70%);
+        transition: opacity .25s;
+    }
+    .fx:hover::before { transform: scaleX(1); }
+    .fx:hover::after { opacity: 1; }
+    .fx:active { transform: translate(var(--tx, 0px), var(--ty, 0px)) scale(calc(var(--sc, 1) * .97)); }
+    .fx.alt::before, .fx.pay-copy::before { background: rgba(255,255,255,.06); }
+    .fx.alt::after, .fx.pay-copy::after { background: radial-gradient(130px circle at var(--px, 50%) var(--py, 50%), rgba(255,255,255,.12), transparent 70%); }
+    .fx[disabled] { transform: none; }
+    .fx .rip {
+        position: absolute; border-radius: 50%; pointer-events: none; z-index: -1; width: 12px; height: 12px; margin: -6px 0 0 -6px;
+        background: rgba(10,14,19,.3); animation: fx-rip .65s ease-out forwards;
+    }
+    .fx.alt .rip, .fx.pay-copy .rip { background: rgba(255,255,255,.22); }
+    @keyframes fx-rip { to { transform: scale(40); opacity: 0; } }
+
+    /* ---- Proximity: the main buttons wake up as the cursor approaches (set from JS: --g 0..1 closeness, --sc scale, --tx/--ty pull) ---- */
+    .fx.prox { transition: filter .15s, border-color .15s, color .15s, box-shadow .12s; will-change: transform; }
+    .fx.prox:active { transition: transform .12s, filter .15s; }
+    .pay-cta.prox { box-shadow: 0 6px 20px rgba(0,0,0,.35), 0 0 calc(var(--g, 0) * 42px) calc(var(--g, 0) * 4px) rgba(233,238,244,calc(var(--g, 0) * .38)); }
+    .sub-btn.prox { box-shadow: 0 0 calc(var(--g, 0) * 30px) rgba(232,172,63,calc(var(--g, 0) * .45)); }
+    .fx.prox::after { opacity: var(--g, 0); transition: none; }
+    .fx.prox:hover::after { opacity: 1; }
+    .prox .arr { display: inline-block; margin-left: 8px; transform: translateX(calc(var(--g, 0) * 8px)); transition: transform .1s linear; }
+    .prox .lbl { display: inline-block; }
+    .prox.hot .lbl { animation: pay-hot .25s ease-out; }
+    @keyframes pay-hot { from { opacity: .3; transform: translateY(4px); } }
+    /* Touch screens have no cursor to approach: a gentle idle pulse instead. */
+    @media (hover: none) {
+        .fx.prox:not([disabled]) { animation: pay-idle 2.6s ease-in-out infinite; }
+        .fx.prox .arr { animation: pay-nudge 2.6s ease-in-out infinite; }
+    }
+    @keyframes pay-idle { 50% { transform: scale(1.025); box-shadow: 0 8px 30px rgba(233,238,244,.28); } }
+    @keyframes pay-nudge { 50% { transform: translateX(6px); } }
+
+    /* ---- The pay modal ---- */
+    #payModal { animation: pay-fade .25s ease-out; }
+    @keyframes pay-fade { from { opacity: 0; } }
+    .modal-card.pay {
+        width: 440px; text-align: center; padding: 28px 24px 22px; position: relative; overflow-x: hidden;
+        max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); overflow-y: auto;
+        background: var(--surface); border-color: #2a3644;
+        box-shadow: 0 30px 90px rgba(0,0,0,.62);
+        animation: pay-pop .5s cubic-bezier(.2,1.1,.3,1);
+    }
+    @keyframes pay-pop { from { opacity: 0; transform: translateY(18px) scale(.95); } }
+    #payBody.swap { animation: pay-swap .45s cubic-bezier(.22,1,.36,1); }
+    @keyframes pay-swap { from { opacity: 0; transform: translateY(12px) scale(.985); filter: blur(3px); } }
+    .pay-eyebrow { font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: .16em; color: var(--text); font-weight: 600; }
+    .pay-hero { margin: 12px 0 2px; }
+    .pay-price {
+        font-family: 'Manrope', -apple-system, 'Segoe UI', sans-serif; font-weight: 800; font-size: 68px; line-height: 1; letter-spacing: -.045em;
+        font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1; color: var(--text); margin: 0;
+    }
+    .pay-price small { font-size: 20px; color: var(--text-dim); font-weight: 700; margin-left: 7px; letter-spacing: 0; }
+    .pay-sol {
+        display: inline-flex; align-items: center; gap: 8px; margin-top: 10px; padding: 6px 13px 6px 9px; border-radius: 999px;
+        background: var(--surface-2); border: 1px solid var(--border); font-size: 13.5px; font-weight: 700; color: var(--text);
+    }
+    .pay-sol span { color: var(--text-dim); font-weight: 600; }
+    .pay-sub { color: var(--text-dim); font-size: 13px; margin-top: 10px; }
+    .pay-sub b { color: var(--text); font-weight: 700; }
+
+    /* token logos (symbols are defined once in the page: #i-usdc, #i-sol, #i-solbadge) */
+    .tok { position: relative; display: inline-block; flex: none; width: var(--z, 24px); height: var(--z, 24px); }
+    .tok > svg { width: 100%; height: 100%; display: block; }
+    .tok .bd { position: absolute; right: -3px; bottom: -3px; width: 46%; height: 46%; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); }
+    .pay-net {
+        display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; padding: 6px 14px 6px 8px; border-radius: 999px;
+        background: #000; border: 1px solid #2a2f3a; font-size: 14px; font-weight: 800; color: #e6ebf3;
+    }
+    .pay-net .tok { --z: 22px; }
+    .pay-net span { color: #aab4c4; font-weight: 600; }
+    .amts { display: grid; gap: 6px; margin: 14px 0 4px; }
+    .amt {
+        display: flex; align-items: center; gap: 12px; padding: 11px 10px 11px 14px; border-radius: 13px; text-align: left;
+        background: var(--surface-2); border: 1px solid var(--border);
+    }
+    .amt .tok { --z: 36px; }
+    .amt .num { display: flex; align-items: baseline; gap: 7px; flex: 1; min-width: 0; }
+    .amt b { font-weight: 800; font-size: 38px; line-height: 1.05; letter-spacing: -.04em; font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1; color: var(--text); white-space: nowrap; }
+    .amt small { font-size: 15px; font-weight: 800; color: var(--text-dim); letter-spacing: .02em; }
+    .amt.usdc { border-color: rgba(39,117,202,.55); }
+    .amt.sol { border-color: rgba(153,69,255,.5); }
+    .amts.one .amt b { font-size: 46px; }
+    .orline { display: flex; align-items: center; gap: 10px; color: var(--text-faint); font-size: 12.5px; font-weight: 700; }
+    .orline::before, .orline::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+    .pay-warn {
+        display: flex; gap: 10px; align-items: flex-start; text-align: left; font-size: 12.5px; line-height: 1.45; color: var(--text);
+        background: rgba(245,196,66,.08); border: 1px solid rgba(245,196,66,.38); border-radius: 10px; padding: 9px 11px; margin-top: 12px; align-items: center;
+    }
+    .pay-warn svg { flex: none; width: 17px; height: 17px; stroke: #f5c442; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; margin-top: 1px; }
+    .pay-warn b { font-weight: 800; }
+
+    /* the list of what unlocks, and the preview that follows the hovered item */
+    .u-root { text-align: left; }
+    .pay-list { text-align: left; margin: 18px 0 18px; display: grid; gap: 7px; font-size: 13px; color: var(--text); }
+    .u-item {
+        border-radius: 10px; background: rgba(255,255,255,.025); border: 1px solid rgba(255,255,255,.05); cursor: pointer; outline: none;
+        opacity: 0; animation: pay-item .5s cubic-bezier(.22,1,.36,1) forwards; animation-delay: calc(.12s + var(--i, 0) * .07s);
+        transition: background .2s, border-color .2s, transform .2s;
+    }
+    .u-item:hover, .u-item:focus-visible, .u-item.sel { background: rgba(255,255,255,.06); border-color: #3a4a5e; }
+    .u-item.sel .u-row::after { opacity: 1; transform: none; }
+    .u-row { display: flex; align-items: center; gap: 11px; padding: 8px 11px; position: relative; }
+    .u-row::after {          /* a small arrow that shows which item the preview belongs to */
+        content: ''; width: 7px; height: 7px; border-top: 2px solid var(--text-dim); border-right: 2px solid var(--text-dim);
+        transform: translateX(-4px) rotate(45deg); opacity: 0; margin-left: auto; flex: none; transition: opacity .2s, transform .2s;
+    }
+    .u-item .ic {
+        flex: none; width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; background: var(--surface-3); color: var(--text);
+    }
+    .u-item .ic svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .u-item em { font-style: normal; color: var(--text-dim); }
+    .u-item b { font-weight: 700; }
+    .u-inline { display: none; padding: 0 8px 8px; }
+    .u-inline img, .u-inline video { display: block; width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--border); }
+    .u-item.open .u-inline { display: block; animation: pay-swap .35s cubic-bezier(.22,1,.36,1); }
+    .u-item.open .u-row::after { transform: rotate(135deg); opacity: 1; }
+    .u-prev {
+        display: none; position: relative; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: #0a0f15;
+        aspect-ratio: 1200 / 860; align-self: start;
+    }
+    .u-prev img, .u-prev video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .45s ease; }
+    .u-prev img.on, .u-prev video.on { opacity: 1; }
+    .u-cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 26px 14px 11px; font-size: 12.5px; font-weight: 600; color: #e9eef4; background: linear-gradient(transparent, rgba(5,8,12,.92)); }
+    @keyframes pay-item { from { opacity: 0; transform: translateX(-14px); } to { opacity: 1; transform: none; } }
+    @media (hover: hover) and (min-width: 861px) {
+        .u-prev { display: block; }
+        .u-item .u-inline { display: none !important; }
+        .modal-card.pay.wide { width: min(1000px, 100%); }
+        .pay-intro { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 1fr); gap: 28px; align-items: start; }
+        .pay-intro .u-prev { position: sticky; top: 0; margin-top: 4px; }
+    }
+
+    .pay-cta {
+        display: block; width: 100%; background: var(--text); color: #0a0e13; border: 0; border-radius: 9px;
+        padding: 14px 16px; font-size: 15px; font-weight: 800; cursor: pointer; font-family: inherit;
+        text-decoration: none; text-align: center; box-shadow: 0 6px 20px rgba(0,0,0,.35);
+    }
+    .pay-cta[disabled] { opacity: .6; cursor: default; box-shadow: none; }
+    .pay-cta.alt { background: transparent; color: var(--text); border: 1px solid var(--border); font-weight: 600; margin-top: 8px; box-shadow: none; padding: 11px 16px; font-size: 14px; }
+    .pay-cta.alt:hover { border-color: #3a4a5e; }
     .pay-code-link {
         margin-top: 14px; font-size: 11.5px; color: var(--text-faint); background: none; border: 0; cursor: pointer;
         font-family: inherit; text-decoration: underline; text-decoration-color: transparent; transition: color .12s;
@@ -199,23 +341,174 @@
         padding: 9px 11px; font-size: 13px; font-family: 'IBM Plex Mono', monospace; text-transform: lowercase;
     }
     .pay-msg { font-size: 12px; color: var(--bad); margin-top: 8px; min-height: 16px; }
-    .pay-qr { background: #fff; padding: 10px; border-radius: 12px; display: inline-block; margin: 16px 0 4px; }
+    .pay-qr {
+        background: #fff; padding: 10px; border-radius: 14px; display: inline-block; margin: 16px 0 4px; position: relative;
+        box-shadow: 0 10px 40px rgba(0,0,0,.4); animation: pay-item .6s cubic-bezier(.22,1,.36,1) both;
+    }
     .pay-qr svg { display: block; width: 164px; height: 164px; }
+    .pay-qr::after {   /* a scan line that passes over the code now and then */
+        content: ''; position: absolute; left: 6px; right: 6px; height: 2px; top: 10px; border-radius: 2px;
+        background: linear-gradient(90deg, transparent, rgba(20,241,149,.95), transparent); box-shadow: 0 0 14px rgba(20,241,149,.8);
+        animation: pay-scan 3.4s ease-in-out infinite;
+    }
+    @keyframes pay-scan { 0%, 12% { transform: translateY(0); opacity: 0; } 20% { opacity: 1; } 55% { transform: translateY(160px); opacity: 1; } 62%, 100% { transform: translateY(164px); opacity: 0; } }
     .pay-addr {
         font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; word-break: break-all; text-align: left;
         background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius);
-        padding: 10px 12px; display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-top: 14px;
+        padding: 10px 10px 10px 12px; display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-top: 14px;
+        cursor: pointer; transition: border-color .2s, background .2s;
     }
-    .pay-copy { background: transparent; border: 1px solid var(--border); color: var(--text-dim); border-radius: 6px; padding: 4px 9px; font-size: 11.5px; cursor: pointer; font-family: inherit; flex: none; }
-    .pay-copy:hover { color: var(--text); border-color: var(--text-dim); }
-    .pay-status { display: flex; align-items: center; justify-content: center; gap: 9px; color: var(--text-dim); font-size: 12.5px; margin-top: 16px; }
-    .pay-spin { width: 13px; height: 13px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: pay-rot .8s linear infinite; }
-    @keyframes pay-rot { to { transform: rotate(360deg); } }
-    .pay-check { width: 56px; height: 56px; border-radius: 50%; background: rgba(47,211,138,.14); color: var(--good); font-size: 28px; font-weight: 800; display: flex; align-items: center; justify-content: center; margin: 4px auto 14px; }
+    .pay-addr:hover { border-color: #3a4a5e; }
+    .pay-addr.copied { border-color: rgba(56,201,143,.6); background: rgba(56,201,143,.07); animation: pay-bump .5s cubic-bezier(.3,1.6,.5,1), pay-ringaddr .7s ease-out; }
+    @keyframes pay-bump { 40% { transform: scale(1.025); } }
+    @keyframes pay-ringaddr { from { box-shadow: 0 0 0 0 rgba(56,201,143,.55); } to { box-shadow: 0 0 0 14px rgba(56,201,143,0); } }
+    .pay-copy {
+        background: transparent; border: 1px solid var(--border); color: var(--text-dim); border-radius: 7px; padding: 6px 11px 6px 9px;
+        font-size: 12px; font-weight: 700; cursor: pointer; font-family: inherit; flex: none; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .pay-copy:hover { color: var(--text); border-color: #3a4a5e; }
+    .pay-copy svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .pay-copy .ck { display: none; }
+    .pay-copy.done { color: #06231a; background: var(--good); border-color: var(--good); }
+    .pay-copy.done .cp { display: none; }
+    .pay-copy.done .ck { display: block; stroke-dasharray: 20; stroke-dashoffset: 20; animation: pay-draw .35s .05s ease-out forwards; }
+    .pay-copy.done::before { background: rgba(255,255,255,.35); transform: scaleX(1); }
+    @keyframes pay-draw { to { stroke-dashoffset: 0; } }
+    .pay-status { display: flex; align-items: center; justify-content: center; gap: 11px; color: var(--text); font-size: 13px; margin-top: 18px; font-weight: 600; }
+    .pay-pulse { position: relative; width: 12px; height: 12px; border-radius: 50%; background: var(--good); flex: none; }
+    .pay-pulse::before, .pay-pulse::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--good); animation: pay-pulse 1.8s ease-out infinite; }
+    .pay-pulse::after { animation-delay: .9s; }
+    @keyframes pay-pulse { from { transform: scale(1); opacity: .7; } to { transform: scale(3.2); opacity: 0; } }
+    .pay-count { font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; color: var(--text-dim); margin-top: 8px; }
+    .pay-count b { color: var(--text); font-weight: 600; }
+    .pay-bar { height: 3px; border-radius: 3px; background: var(--surface-3); margin: 9px 2px 0; overflow: hidden; }
+    .pay-bar i { display: block; height: 100%; width: 100%; transform-origin: left; background: var(--text-dim); transition: transform 1s linear; }
+    .pay-bar.low i { background: var(--bad); }
+    .pay-check { width: 84px; height: 84px; margin: 4px auto 12px; position: relative; }
+    .pay-check svg { width: 100%; height: 100%; display: block; overflow: visible; }
+    .pay-check circle { fill: rgba(56,201,143,.14); stroke: var(--good); stroke-width: 3; stroke-dasharray: 190; stroke-dashoffset: 190; animation: pay-draw .7s ease-out forwards; }
+    .pay-check path { fill: none; stroke: var(--good); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 50; stroke-dashoffset: 50; animation: pay-draw .45s .55s ease-out forwards; }
+    .pay-check::after { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 0 rgba(56,201,143,.6); animation: pay-ring 1.1s .5s ease-out forwards; }
+    @keyframes pay-ring { to { box-shadow: 0 0 0 14px rgba(56,201,143,0); } }
+    #payBody .pay-win { font-size: 32px; font-weight: 800; letter-spacing: -.03em; margin-bottom: 4px; color: var(--text); }
+    .pay-chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 16px; }
+    .pay-chips span {
+        font-family: 'IBM Plex Mono', monospace; font-size: 10.5px; letter-spacing: .06em; padding: 4px 9px 4px 8px; border-radius: 999px;
+        color: var(--text); background: var(--surface-2); border: 1px solid var(--border); display: inline-flex; align-items: center; gap: 6px;
+        opacity: 0; animation: pay-item .45s cubic-bezier(.22,1,.36,1) forwards; animation-delay: calc(.9s + var(--i, 0) * .08s);
+    }
+    .pay-chips span::before { content: ''; width: 4px; height: 8px; border-right: 2px solid var(--good); border-bottom: 2px solid var(--good); transform: rotate(45deg) translate(-1px, -1px); }
     .pay-fine { color: var(--text-faint); font-size: 11.5px; margin-top: 12px; line-height: 1.5; }
+    .pay-confetti { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 9999; }
     /* One way to hand the payment to a wallet per device: a phone gets the one-tap wallet link, a computer gets the QR to scan with a phone. */
     @media (pointer: coarse) { .pay-qr { display: none; } }
     @media (pointer: fine) { .pay-wallet { display: none; } }
+    @media (max-width: 480px) {
+        .modal-card.pay { padding: 24px 16px 18px; }
+        .pay-price { font-size: 58px; }
+        .amt b { font-size: 32px; }
+        .amts.one .amt b { font-size: 40px; }
+        .pay-addr { font-size: 11px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        #payModal, .modal-card.pay, #payBody.swap, .u-item, .u-item.open .u-inline, .pay-qr, .pay-qr::after, .pay-pulse::before, .pay-pulse::after,
+        .pay-check circle, .pay-check path, .pay-check::after, .pay-chips span, .pay-addr.copied, .pay-copy.done .ck, .gate-pitch * { animation: none !important; }
+        .u-item, .pay-chips span { opacity: 1; }
+        .u-prev img, .u-prev video { transition: none; }
+        .pay-check circle, .pay-check path, .pay-copy.done .ck { stroke-dashoffset: 0; }
+        .pay-qr::after { display: none; }
+        .fx.prox, .fx.prox .arr { animation: none !important; }
+        .fx, .fx::before, .fx::after, .pay-bar i { transition: none; }
+        .fx { transform: none !important; }
+        .fx .rip { display: none; }
+    }
+
+    /* ---- The gate (a signed-in account without access) ---- */
+    #subscribeScreen { overflow-x: clip; }
+    #subscribeScreen .login-eyebrow { color: var(--text-dim); }
+    .gate-pitch { max-width: 960px; margin: 0 auto; position: relative; }
+    .gate-pitch > :not(.unlock) { max-width: 460px; margin-left: auto; margin-right: auto; }
+    .gate-pitch::before {
+        content: ''; position: absolute; left: 50%; top: -60px; width: 100%; max-width: 560px; height: 340px; transform: translateX(-50%); z-index: -1; pointer-events: none;
+        background: radial-gradient(closest-side, rgba(150,170,205,.12), transparent); animation: pay-glowbg 4s ease-in-out infinite;
+    }
+    @keyframes pay-glowbg { 50% { opacity: .55; transform: translateX(-50%) scale(1.08); } }
+    #subscribeScreen .gate-pitch h2 { font-size: 32px; line-height: 1.1; letter-spacing: -.035em; font-weight: 800; margin-bottom: 10px; color: var(--text); }
+    #subscribeScreen .gate-pitch h2 { font-size: 24px; margin-bottom: 18px; }
+    #subscribeScreen .gate-pitch h2 em { font-style: normal; text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 3px; text-underline-offset: 7px; }
+    #subscribeScreen .gate-pitch p.lede { max-width: 400px; margin: 0 auto 22px; font-size: 14.5px; }
+    .gate-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 20px; text-align: left; }
+    .gate-compare > div { border: 1px solid var(--border); border-radius: 11px; padding: 11px 12px; background: var(--surface); font-size: 12px; color: var(--text-dim); }
+    .gate-compare > div.full { border-color: #3a4a5e; background: var(--surface-2); }
+    .gate-compare h4 { font-family: 'IBM Plex Mono', monospace; font-size: 10px; letter-spacing: .14em; margin-bottom: 7px; color: var(--text-faint); }
+    .gate-compare .full h4 { color: var(--good); }
+    .gate-compare .al { font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; line-height: 1.65; color: var(--text); word-break: break-word; }
+    .gate-compare .al i { font-style: normal; color: var(--text-faint); }
+    .gate-compare .blur { filter: blur(4.5px); user-select: none; }
+    .gate-compare .gr { color: var(--good); }
+    .gate-compare .lk { color: var(--fomo); }
+    @media (hover: hover) and (min-width: 861px) { .gate-compare { display: none; } }
+    #subscribeScreen .gate-pitch .gate-price { margin: 0 auto 4px; }
+    .gate-cta { max-width: 340px !important; margin-top: 14px; }
+    #subscribeScreen .gate-pitch p.gate-alt { font-size: 12px; margin: 14px auto 0; color: var(--text-faint); }
+    .gate-pitch .unlock { max-width: 940px; margin: 22px auto 22px; }
+    .gate-pitch .unlock .pay-list { margin: 0; }
+    @media (hover: hover) and (min-width: 861px) {
+        .gate-pitch .unlock { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 22px; align-items: start; }
+        .gate-pitch .unlock .u-prev { position: sticky; top: 20px; }
+    }
+    @media (max-width: 480px) { #subscribeScreen { padding-top: 48px; } #subscribeScreen .gate-pitch h2 { font-size: 27px; } .gate-compare { grid-template-columns: 1fr; } }
+
+    .pay-intro-main { text-align: center; }
+
+    /* ---- pay card + features, one layout (gate page and modal) ---- */
+    .pl { display: grid; gap: 22px; align-items: start; text-align: left; }
+    .pl-card { background: var(--surface); border: 1px solid #2a3644; border-radius: 16px; overflow: hidden; text-align: center; box-shadow: 0 20px 60px rgba(0,0,0,.4); }
+    .pl-in { padding: 24px 22px 20px; }
+    .pl-title { font-size: 20px; font-weight: 800; letter-spacing: -.03em; margin-top: 6px; color: var(--text); }
+    .pl-card .pay-price { font-size: 54px; }
+    .pl-card .pay-hero { margin-top: 10px; }
+    .pl-card .amts { margin-top: 16px; }
+    .pl-card .pay-cta { margin-top: 16px; }
+    .pl-card .pay-cta.alt { margin-top: 8px; }
+    .pl-feat .pay-list { margin: 0 0 14px; }
+    .pl-feat .u-prev { margin-top: 2px; }
+    @media (hover: hover) and (min-width: 861px) {
+        .pl { grid-template-columns: minmax(0, 440px) minmax(0, 1fr); gap: 28px; }
+        .pl-card { position: sticky; top: 16px; }
+        .modal-card.pay .pl-card { position: static; }
+    }
+    @media (max-width: 860px) { .pl-feat { margin-top: 4px; } .pl-in { padding: 22px 16px 18px; } .pl-card .pay-price { font-size: 48px; } }
+    .modal-card.pay.wide { padding: 22px; }
+    .modal-card.pay .pl-card { box-shadow: none; background: transparent; border-color: transparent; }
+    .modal-card.pay .pl-in { padding: 6px 4px 4px; }
+    .gate-pitch #gatePay { max-width: 940px; margin: 22px auto 0; }
+    .gate-pitch > #gatePay { max-width: 940px; }
+    @media (max-width: 860px) { .gate-pitch #gatePay { max-width: 460px; } }
+    /* desktop: both columns end on the same line; the preview stays in view when the card grows (address state) */
+    @media (hover: hover) and (min-width: 861px) {
+        .pl { align-items: stretch; }
+        .pl-card { position: static; display: flex; flex-direction: column; justify-content: center; }
+        .pl-feat { display: flex; flex-direction: column; }
+        .pl-feat .u-prev { position: sticky; top: 16px; flex: none; align-self: stretch; }
+    }
+    /* phone: a shorter card, so the button sits well above the fold */
+    @media (max-width: 860px) {
+        body #subscribeScreen { padding-top: 26px; }
+        #subscribeScreen .gate-logo { width: 44px; height: 44px; margin-bottom: 12px; }
+        #subscribeScreen .gate-pitch h2 { font-size: 22px; margin-bottom: 12px; }
+        .gate-pitch #gatePay { margin-top: 12px; }
+        .pl-card .pay-eyebrow, .pl-card .pay-sub.idle { display: none; }
+        .pl-in { padding: 16px 14px 14px; }
+        .pl-title { margin-top: 0; }
+        .pl-card .pay-hero { margin-top: 4px; }
+        .pl-card .pay-price { font-size: 42px; }
+        .pl-card .amts { margin-top: 10px; gap: 4px; }
+        .pl-card .amt { padding: 8px 10px 8px 12px; }
+        .pl-card .amt b { font-size: 30px; }
+        .pl-card .pay-cta { margin-top: 12px; }
+        .u-item .u-inline { scroll-margin: 12px; }
+    }
 
     /* ---------- Suggest-a-trader modal ---------- */
     .modal-overlay {
@@ -999,9 +1292,11 @@
 
 <div id="subscribeScreen" style="display:none;">
     <img class="gate-logo" src="/groupchat-logo.png" alt="GROUPCHAT">
-    <div class="login-eyebrow">GROUPCHAT · ALERT CONSOLE</div>
-    <h2>Subscribers Only</h2>
-    <p>This page is part of the paid subscription. Message the bot with <b>/subscribe</b> to get access.</p>
+    <div class="gate-pitch">
+        <h2>Everything your traders do, live</h2>
+        <div id="gatePay"></div>
+        <p class="gate-alt">Or send /subscribe to the bot on Telegram.</p>
+    </div>
 </div>
 
 <div id="appScreen" style="display:none;">
@@ -1017,7 +1312,7 @@
         <button class="plan-pill" id="planPill" style="display:none" title=""></button>
         <span class="topbar-sp"></span>
         <div class="topbar-right">
-            <button class="sub-btn" id="subBtn" style="display:none">Subscribe</button>
+            <button class="sub-btn fx prox" id="subBtn" style="display:none">Subscribe</button>
             <span class="whoami" id="whoami"></span>
             <button class="logout-btn" id="logoutLink">Log out</button>
         </div>
@@ -1203,6 +1498,12 @@
     </div>
 </div>
 
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs><linearGradient id="sg" x1="4" y1="26" x2="26" y2="5" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#9945ff"/><stop offset=".5" stop-color="#8752f3"/><stop offset="1" stop-color="#14f195"/></linearGradient></defs>
+  <symbol id="i-usdc" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#2775ca"/><path d="M20.2 18.4c0-2.2-1.3-3-4-3.3-1.9-.3-2.3-.8-2.3-1.7s.7-1.5 2-1.5c1.2 0 1.8.4 2.2 1.4.1.2.2.3.4.3h1.1c.3 0 .5-.2.5-.5-.3-1.5-1.5-2.6-3.1-2.8V8.7c0-.3-.2-.5-.6-.5h-1c-.3 0-.5.2-.6.5v1.6c-2 .3-3.3 1.6-3.3 3.3 0 2.1 1.3 2.9 4 3.2 1.8.3 2.3.7 2.3 1.7s-.9 1.7-2.1 1.7c-1.6 0-2.2-.7-2.4-1.6-.1-.3-.3-.4-.5-.4h-1.2c-.3 0-.5.2-.5.5.3 1.7 1.4 2.8 3.4 3.1v1.6c0 .3.2.5.6.5h1c.3 0 .5-.2.6-.5v-1.6c2-.3 3.4-1.7 3.4-3.4z" fill="#fff"/><path d="M12.4 24.8c-5.1-1.8-7.7-7.5-5.8-12.6 1-2.8 3.2-4.9 5.8-5.8.3-.1.4-.3.4-.6v-.9c0-.3-.1-.5-.4-.5h-.1C6.2 6.3 2.8 12.6 4.7 18.6c1.1 3.5 3.8 6.3 7.4 7.4.3.1.5 0 .6-.3v-1c-.1-.2-.2-.4-.3-.5zm7.3-20.4c-.3-.1-.5 0-.6.3v1c0 .3.2.6.4.7 5.1 1.8 7.7 7.5 5.8 12.6-1 2.8-3.2 4.9-5.8 5.8-.3.1-.4.3-.4.6v.9c0 .3.1.5.4.5h.1c6-1.9 9.3-8.2 7.4-14.2-1.1-3.6-3.8-6.3-7.3-7.4z" fill="#fff"/></symbol>
+  <symbol id="i-sol" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#000"/><g transform="translate(2.5 1.6) scale(.85)"><path d="M7.1 21.6a.8.8 0 0 1 .6-.3h17.6c.4 0 .6.5.3.8l-3.5 3.5a.8.8 0 0 1-.6.3H3.9c-.4 0-.6-.5-.3-.8z" fill="url(#sg)"/><path d="M7.1 6.3a.8.8 0 0 1 .6-.3h17.6c.4 0 .6.5.3.8l-3.5 3.5a.8.8 0 0 1-.6.3H3.9c-.4 0-.6-.5-.3-.8z" fill="url(#sg)"/><path d="M21.5 13.9a.8.8 0 0 0-.6-.3H3.3c-.4 0-.6.5-.3.8l3.5 3.5c.2.2.4.3.6.3h17.6c.4 0 .6-.5.3-.8z" fill="url(#sg)"/></g></symbol>
+  <symbol id="i-solbadge" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#000"/><g transform="translate(3.2 2.4) scale(.8)"><path d="M7.1 21.6a.8.8 0 0 1 .6-.3h17.6c.4 0 .6.5.3.8l-3.5 3.5a.8.8 0 0 1-.6.3H3.9c-.4 0-.6-.5-.3-.8z" fill="url(#sg)"/><path d="M7.1 6.3a.8.8 0 0 1 .6-.3h17.6c.4 0 .6.5.3.8l-3.5 3.5a.8.8 0 0 1-.6.3H3.9c-.4 0-.6-.5-.3-.8z" fill="url(#sg)"/><path d="M21.5 13.9a.8.8 0 0 0-.6-.3H3.3c-.4 0-.6.5-.3.8l3.5 3.5c.2.2.4.3.6.3h17.6c.4 0 .6-.5.3-.8z" fill="url(#sg)"/></g></symbol>
+</svg>
 <div class="modal-overlay" id="payModal" style="display:none;">
     <div class="modal-card pay" role="dialog" aria-modal="true" aria-labelledby="payTitle">
         <div id="payBody"></div>
@@ -1316,6 +1617,15 @@ function showSubscribeGate() {
     document.getElementById('loginScreen').style.display = 'none';
     document.getElementById('subscribeScreen').style.display = 'block';
     document.getElementById('appScreen').style.display = 'none';
+    renderGate();
+}
+
+async function renderGate() {
+    const s = await fetch(`${API}/api/manage/subscription`).then(r => r.json()).catch(() => null);
+    if (!s || s.status !== 'success') return;
+    if (!s.canPay) { location.reload(); return; }
+    pay.done = false; pay.startUntil = s.activeUntil; pay.startLifetime = s.lifetime;
+    mountPay(document.getElementById('gatePay'), s);
 }
 
 async function showLogin() {
@@ -1342,7 +1652,7 @@ async function showLogin() {
     }
 
     action.innerHTML =
-        `<a class="login-btn" href="https://t.me/${encodeURIComponent(res.username)}" target="_blank" rel="noopener noreferrer">Open @${escapeHtml(res.username)}</a>`;
+        `<a class="login-btn fx" href="https://t.me/${encodeURIComponent(res.username)}" target="_blank" rel="noopener noreferrer">Open @${escapeHtml(res.username)}</a>`;
 }
 
 function showApp(me) {
@@ -1444,45 +1754,163 @@ function stopPay() { clearInterval(pay.poll); clearInterval(pay.tick); pay.poll 
 function closePay() {
     stopPay();
     document.getElementById('payModal').style.display = 'none';
+    if (window.pauseUnlockClips) { pauseUnlockClips(document.getElementById('payBody')); const g = document.querySelector('#gatePay .u-root'); if (g && g.offsetParent) startUnlockClip(g); }
     if (pay.done) location.reload();
 }
 
 document.getElementById('payModal').addEventListener('click', e => { if (e.target.id === 'payModal') closePay(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.getElementById('payModal').style.display !== 'none') closePay(); });
 
+const reducedMotion = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+// "$32" or "$23.84": whole dollars without cents.
+const usdText = n => { n = Number(n); return '$' + (Number.isInteger(n) ? String(n) : n.toFixed(2)); };
+const payDays = s => (Number(s && s.days) > 0 ? Number(s.days) : 30);
+
+// Put new content into the pay card. The card grows or shrinks to fit it (smooth), so the same card goes from price to address to success.
+function setPay(html) {
+    const card = document.getElementById('plCard');
+    if (!card) { document.getElementById('payBody').innerHTML = html; return; }
+    const inner = card.firstElementChild, from = card.offsetHeight;
+    inner.innerHTML = html;
+    const scroller = card.closest('.modal-card'); if (scroller) scroller.scrollTop = 0;
+    if (!from || reducedMotion() || !card.animate) return;
+    const to = card.offsetHeight;
+    if (Math.abs(to - from) > 1) card.animate([{ height: from + 'px' }, { height: to + 'px' }], { duration: 480, easing: 'cubic-bezier(.22,1,.36,1)' });
+    inner.animate([{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.22,1,.36,1)' });
+}
+
+// What full access unlocks. Static text only (nothing from the server goes in here). img = the screenshot shown for it (img/subscribe/<img>.webp).
+const U_ICONS = {
+    eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    zap: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
+    lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    trend: '<path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/>',
+    pulse: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+    book: '<path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/>',
+    warn: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+};
+const uIcon = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${U_ICONS[k]}</svg>`;
+const PAY_UNLOCKS = [
+    { img: 'alert', ic: 'eye', t: '<b>Live Telegram alerts</b> <em>for every trader you follow</em>', cap: 'Every buy and sell from the traders you follow, as it happens.', alt: 'Telegram alerts arriving for the traders you follow' },
+    { img: 'alert', ic: 'zap', t: '<b>One-tap trade links</b> <em>to your trading terminal</em>', cap: 'Every full alert comes with trade links.', alt: 'A full Telegram alert with trade links' },
+    { img: 'locks', ic: 'lock', t: '<b>LOCK alerts</b> <em>when a token gets locked</em>', cap: 'How much is locked, for how long, at what market cap.', alt: 'The live feed showing token lock rows' },
+    { img: 'trending', ic: 'trend', t: '<b>TRENDING alerts</b> <em>when several traders ape the same coin</em>', cap: 'Several of your traders in the same coin, in one row.', alt: 'The live feed showing a trending row with several traders' },
+    { img: 'feed', ic: 'pulse', t: '<b>The live web feed</b> <em>to keep open next to your trading terminal</em>', cap: 'Every alert as it happens, in your browser.', alt: 'The live web feed with buys and sells' },
+    { img: 'playbook', ic: 'book', t: '<b>Trader playbooks</b> <em>hit rate, time to peak, typical entry</em>', cap: 'How to play each trader, and how their last calls ran.', alt: 'A trader playbook with hit rate, time to peak and recent calls' },
+];
+// A short looping clip per feature (img/subscribe/<k>.mp4); the screenshot is its poster (set only when the clip can be seen, so a phone downloads nothing before a tap). Only one plays at a time.
+const uClip = (k, attrs) => `<video ${attrs} muted playsinline loop preload="none" data-poster="img/subscribe/${k}.webp?v=5" width="1200" height="860"><source src="img/subscribe/${k}.mp4?v=5" type="video/mp4"></video>`;
+const payUnlockList = () => '<div class="pay-list">' + PAY_UNLOCKS.map((u, i) =>
+    `<div class="u-item${i ? '' : ' sel'}" data-img="${u.img}" data-cap="${u.cap}" tabindex="0" role="button" aria-expanded="false" style="--i:${i}">` +
+    `<div class="u-row"><span class="ic">${uIcon(u.ic)}</span><span>${u.t}</span></div>` +
+    `<div class="u-inline">${uClip(u.img, 'role="img" aria-label="' + u.alt + '"')}</div></div>`).join('') + '</div>';
+// The preview panel beside the list (desktop). One image per feature; the hovered item decides which one shows.
+const payUnlockPanel = () => '<div class="u-prev" aria-hidden="true">' +
+    [...new Set(PAY_UNLOCKS.map(u => u.img))].map((k, i) => uClip(k, `data-k="${k}" class="${i ? '' : 'on'}" aria-hidden="true"`)).join('') +
+    `<div class="u-cap">${PAY_UNLOCKS[0].cap}</div></div>`;
+
+// Hover (desktop) or tap (phone) on an item: the preview crossfades beside the list, or opens right under the item.
+(function () {
+    const sideBySide = () => matchMedia('(hover: hover) and (min-width: 861px)').matches;
+    // play one clip from the start and pause every other one (nothing plays with reduced motion: the poster stays)
+    const setPoster = v => { if (v && !v.poster && v.dataset.poster) v.poster = v.dataset.poster; };
+    const playClip = (v, root) => {
+        document.querySelectorAll('.u-root video').forEach(o => { if (o !== v) o.pause(); });
+        setPoster(v);
+        if (!v || reducedMotion()) return;
+        v.muted = true; v.currentTime = 0; const p = v.play(); if (p && p.catch) p.catch(() => {});
+    };
+    window.pauseUnlockClips = root => (root || document).querySelectorAll('video').forEach(v => v.pause());
+    window.startUnlockClip = root => {
+        const pv = root && root.querySelector('.u-prev');
+        if (pv && pv.offsetParent && sideBySide()) { pv.querySelectorAll('video').forEach(setPoster); playClip(pv.querySelector('video.on'), root); }
+    };
+    const select = item => {
+        const root = item.closest('.u-root'); if (!root) return;
+        root.querySelectorAll('.u-item').forEach(i => i.classList.toggle('sel', i === item));
+        const changed = !root.querySelector('.u-prev [data-k="' + item.dataset.img + '"].on');
+        root.querySelectorAll('.u-prev [data-k]').forEach(im => im.classList.toggle('on', im.dataset.k === item.dataset.img));
+        const v = root.querySelector('.u-prev video.on');
+        if (sideBySide()) { root.querySelectorAll('.u-prev video').forEach(setPoster); if (v && (changed || v.paused)) playClip(v, root); }
+        const cap = root.querySelector('.u-cap'); if (cap) cap.textContent = item.dataset.cap;
+    };
+    document.addEventListener('mouseover', e => { const it = e.target.closest && e.target.closest('.u-item'); if (it && sideBySide()) select(it); });
+    document.addEventListener('focusin', e => { const it = e.target.closest && e.target.closest('.u-item'); if (it && sideBySide()) select(it); });
+    document.addEventListener('click', e => {
+        const it = e.target.closest && e.target.closest('.u-item'); if (!it) return;
+        if (sideBySide()) { select(it); return; }
+        const open = !it.classList.contains('open');
+        it.closest('.u-root').querySelectorAll('.u-item').forEach(i => { i.classList.remove('open'); i.setAttribute('aria-expanded', 'false'); });
+        if (open) { it.classList.add('open'); it.setAttribute('aria-expanded', 'true'); setTimeout(() => { const v = it.querySelector('.u-inline'); if (v) v.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, 80); }
+        select(it);
+        // phone: the opened item's clip plays, closing pauses it
+        const rt = it.closest('.u-root'); rt.querySelectorAll('.u-inline video').forEach(v => v.pause());
+        if (open) playClip(it.querySelector('.u-inline video'), rt);
+    });
+    document.addEventListener('keydown', e => { const it = e.target.classList && e.target.classList.contains('u-item') ? e.target : null; if (it && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); it.click(); } });
+})();
+
+// Token logos: the symbols are defined once in the page (#i-usdc, #i-sol, #i-solbadge).
+const tokUsdc = z => `<span class="tok" style="--z:${z}px"><svg aria-hidden="true"><use href="#i-usdc"/></svg><svg class="bd" aria-hidden="true"><use href="#i-solbadge"/></svg></span>`;
+const tokSol = z => `<span class="tok" style="--z:${z}px"><svg aria-hidden="true"><use href="#i-sol"/></svg></span>`;
+// USDC is offered when the API sends an amount for it (null = SOL only).
+const hasUsdc = o => !!o && o.amountUsdc != null && Number(o.amountUsdc) > 0;
+const offersUsdc = s => !!s && Number(s.amountUsdc ?? s.baseAmountUsdc ?? 0) > 0;
+
+// The headline price in dollars with how to pay under it (or the SOL amount alone when no dollar price is known).
+function payHero(usd, sol, days) {
+    return `<div class="pay-hero"><div class="pay-price">${solText(sol)}<small>SOL</small></div>` +
+        `<div class="pay-sol"><span>/ ${days} days</span>` + (Number(usd) > 0 ? `<span>·</span><span>≈ ${usdText(usd)}</span>` : '') + '</div></div>';
+}
+// The main button: both currencies when USDC is offered.
+const proxLabel = usdc => `<span class="lbl">${usdc ? 'Pay with SOL or USDC on Solana' : 'Pay with SOL on Solana'}</span><span class="arr" aria-hidden="true">→</span>`;
+
+// The pay card + the features list, in one layout. host = the gate or the modal body. An open address renders straight into the address state.
+function mountPay(host, s) {
+    host.innerHTML = '<div class="pl u-root"><div class="pl-card" id="plCard"><div class="pl-in"></div></div>' +
+        '<div class="pl-feat">' + payUnlockList() + payUnlockPanel() + '</div></div>';
+    if (s.open) { renderPay(s.open); startPolling(); } else renderIdle(s);
+    if (window.startUnlockClip) startUnlockClip(host.querySelector('.u-root') || host);
+}
+
 async function openPay() {
     const s = await fetch(`${API}/api/manage/subscription`).then(r => r.json()).catch(() => null);
     if (!s || s.status !== 'success') return;
     pay.done = false; pay.startUntil = s.activeUntil; pay.startLifetime = s.lifetime;
-    document.getElementById('payModal').style.display = 'flex';
-    if (!s.canPay) { renderActive(s); return; }
-    if (s.open) { renderPay(s.open); startPolling(); } else renderIntro(s);
+    const modal = document.getElementById('payModal'), card = modal.querySelector('.modal-card');
+    modal.style.display = 'flex';
+    if (!s.canPay) { card.classList.remove('wide'); document.getElementById('payBody').innerHTML = ''; renderActive(s); return; }
+    card.classList.add('wide');
+    mountPay(document.getElementById('payBody'), s);
 }
+
+const CHECK_SVG = '<div class="pay-check"><svg viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="30"/><path d="M29 43 L39 53 L56 33"/></svg></div>';
 
 function renderActive(s) {
     const until = s.lifetime ? 'forever' : new Date(s.activeUntil).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-    document.getElementById('payBody').innerHTML =
-        '<div class="pay-check">✓</div><div class="modal-title" id="payTitle">You already have full access</div>' +
-        `<div class="pay-sub">Active until ${escapeHtml(until)}. You can renew during the last 3 days.</div>` +
-        '<button class="pay-cta alt" onclick="closePay()" style="margin-top:20px">Close</button>';
+    setPay(CHECK_SVG + '<div class="modal-title" id="payTitle">You already have full access</div>' +
+        `<div class="pay-sub">Active until ${escapeHtml(until)}. You can renew during the last ${Number(s.renewDays) > 0 ? Number(s.renewDays) : 3} days.</div>` +
+        '<button class="pay-cta alt fx" onclick="donePay()" style="margin-top:20px">Close</button>');
 }
 
-function renderIntro(s, message) {
-    document.getElementById('payBody').innerHTML =
-        '<div class="pay-eyebrow">GROUPCHAT · FULL ACCESS</div>' +
-        `<div class="modal-title" id="payTitle" style="display:none">Subscribe</div>` +
-        `<div class="pay-price">${solText(s.basePrice)}<small>SOL</small></div>` +
-        '<div class="pay-sub">30 days · pay once, no auto-renew</div>' +
-        '<div class="pay-list">' +
-        '<div>Full alerts: ticker, buy size, contract and trade links</div>' +
-        '<div>Score, hit rate and time to peak on every trader</div>' +
-        '<div>Trader cards: how to play them, typical entry, last calls</div>' +
-        '</div>' +
-        '<button class="pay-cta" id="payGo" onclick="startPay()">Pay with SOL</button>' +
-        '<button class="pay-code-link" id="payCodeLink" onclick="showCodeBox()">Have a code?</button>' +
+// What the card shows before an address exists: the price, both ways to pay, one button. Nothing is created until that button is pressed.
+function renderIdle(s, message) {
+    const days = payDays(s), usdc = offersUsdc(s);
+    const amtView = (cls, tok, val, cur) => `<div class="amt ${cls}">${tok}<div class="num"><b>${val}</b><small>${cur}</small></div></div>`;
+    const amts = usdc
+        ? amtView('sol', tokSol(36), solText(s.basePrice), 'SOL') + '<div class="orline"><span>or</span></div>' + amtView('usdc', tokUsdc(36), String(Number(s.amountUsdc ?? s.baseAmountUsdc)), 'USDC')
+        : amtView('sol', tokSol(36), solText(s.basePrice), 'SOL');
+    setPay('<div class="pay-eyebrow">GROUPCHAT · FULL ACCESS</div>' +
+        '<div class="pl-title" id="payTitle">Unlock full alerts</div>' +
+        payHero(s.basePriceUsd, s.basePrice, days) +
+        `<div class="pay-sub idle">Pay once for <b>${days} days</b> · no auto-renew</div>` +
+        `<div class="amts${usdc ? '' : ' one'}">${amts}</div>` +
+        '<div class="pay-net"><span class="tok"><svg aria-hidden="true"><use href="#i-solbadge"/></svg></span>On the Solana network</div>' +
+        '<button class="pay-cta fx prox" id="payGo" ' + (usdc ? 'data-usdc="1" ' : '') + 'aria-label="Get my payment address" onclick="startPay()" data-hot="Let&#39;s go"><span class="lbl">Get my payment address</span><span class="arr" aria-hidden="true">→</span></button>' +
+        '<button class="pay-code-link" id="payCodeLink" type="button" onclick="showCodeBox()">Have a code?</button>' +
         '<div id="payCodeBox" style="display:none"><div class="pay-code-row"><input id="payCode" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Code"></div></div>' +
         `<div class="pay-msg" id="payMsg">${message ? escapeHtml(message) : ''}</div>` +
-        '<button class="pay-cta alt" onclick="closePay()">Not now</button>';
+        (document.getElementById('payModal').style.display !== 'none' ? '<button class="pay-cta alt fx" onclick="closePay()">Not now</button>' : ''));
 }
 
 function showCodeBox() {
@@ -1495,7 +1923,9 @@ function showCodeBox() {
 
 async function startPay() {
     const go = document.getElementById('payGo');
-    go.disabled = true; go.textContent = 'Creating your address…';
+    if (go) { go.disabled = true; go.querySelector('.lbl').textContent = 'Creating your address…'; }
+    const msg = t => { const m = document.getElementById('payMsg'); if (m) m.textContent = t; };
+    const reset = () => { if (go) { go.disabled = false; go.querySelector('.lbl').textContent = 'Get my payment address'; } };
     const typed = (document.getElementById('payCode')?.value || '').trim();
     let remembered = '';
     try { remembered = localStorage.getItem('gc_r') || ''; } catch (e) {}      // set by the site when the visitor arrived through a referral link
@@ -1504,55 +1934,102 @@ async function startPay() {
         body: JSON.stringify({ code: typed || remembered || null }),
     }).then(r => r.json()).catch(() => null);
 
-    if (!res) { go.disabled = false; go.textContent = 'Pay with SOL'; document.getElementById('payMsg').textContent = 'Could not reach the server. Try again.'; return; }
+    if (!res) { reset(); msg('Could not reach the server. Try again.'); return; }
     if (res.status === 'active') { const s = await fetch(`${API}/api/manage/subscription`).then(r => r.json()); renderActive(s); return; }
 
     // A code the visitor typed themselves gets an answer; one the site remembered on its own never produces an error.
     if (typed && (res.codeResult === 'invalid' || res.codeResult === 'throttled')) {
-        const s = await fetch(`${API}/api/manage/subscription`).then(r => r.json());
-        renderIntro(s, res.codeResult === 'throttled' ? 'Too many tries. Please try again later.' : "That code isn't valid.");
-        showCodeBox(); document.getElementById('payCode').value = typed;
+        reset(); msg(res.codeResult === 'throttled' ? 'Too many tries. Please try again later.' : "That code isn't valid.");
         return;
     }
     renderPay(res.payment);
     startPolling();
 }
 
+// Done / close: the modal closes (and reloads after a payment); on the gate page a payment reloads into the app.
+function donePay() { if (document.getElementById('payModal').style.display !== 'none') closePay(); else location.reload(); }
+
 function qrSvg(text) {
     try { const q = qrcode(0, 'M'); q.addData(text); q.make(); return q.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); } catch (e) { return ''; }
 }
 
+const COPY_ICON = '<svg class="cp" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5 L10 18.5 L20 6.5"/></svg>';
+
+// Copy any exact value (an amount or the address) with the check animation on its button; the address row rings when it is the address.
+async function copyText(text, btn, row) {
+    const lbl = btn && btn.querySelector('.lbl');
+    if (!btn) return;
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {}
+    if (!ok) {                      // no clipboard permission (http, old browser): select the text and use the old way
+        try {
+            const src = row ? document.getElementById('payAddr') : btn.closest('.amt') && btn.closest('.amt').querySelector('b');
+            const r = document.createRange(); r.selectNodeContents(src);
+            const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+            ok = document.execCommand('copy');
+        } catch (e) {}
+    }
+    if (!ok) { lbl.textContent = 'Press Ctrl+C'; return; }
+    btn.classList.add('done'); lbl.textContent = 'Copied';
+    if (row) { row.classList.remove('copied'); void row.offsetWidth; row.classList.add('copied'); }
+    clearTimeout(btn._t);
+    btn._t = setTimeout(() => { btn.classList.remove('done'); if (row) row.classList.remove('copied'); lbl.textContent = 'Copy'; }, 2000);
+}
+
+const fmtClock = sec => Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+
+function amtRow(cls, tok, val, cur) {
+    return `<div class="amt ${cls}">${tok}<div class="num"><b>${val}</b><small>${cur}</small></div>` +
+        `<button class="pay-copy fx" type="button" data-copy="${val}" aria-label="Copy ${val} ${cur}">${COPY_ICON}<span class="lbl">Copy</span></button></div>`;
+}
+
 function renderPay(p) {
     const qr = typeof qrcode === 'function' ? qrSvg(p.solanaPay) : '';
-    document.getElementById('payBody').innerHTML =
-        '<div class="pay-eyebrow">SEND EXACTLY</div>' +
-        `<div class="modal-title" id="payTitle" style="display:none">Payment</div>` +
-        `<div class="pay-price">${solText(p.amount)}<small>SOL</small></div>` +
-        '<div class="pay-sub">to this address, from any wallet</div>' +
+    const days = payDays(p), usdc = hasUsdc(p);
+    const amts = usdc
+        ? amtRow('sol', tokSol(36), solText(p.amount), 'SOL') + '<div class="orline"><span>or</span></div>' + amtRow('usdc', tokUsdc(36), String(Number(p.amountUsdc)), 'USDC')
+        : amtRow('sol', tokSol(36), solText(p.amount), 'SOL');
+    setPay('<div class="pay-eyebrow">SEND EXACTLY</div>' +
+        '<div class="pl-title" id="payTitle">Send the payment</div>' +
+        `<div class="amts${usdc ? '' : ' one'}">${amts}</div>` +
+        '<div class="pay-net"><span class="tok"><svg aria-hidden="true"><use href="#i-solbadge"/></svg></span>On the Solana network</div>' +
+        `<div class="pay-sub">to this address, from any wallet` + (Number(p.priceUsd) > 0 ? ` · ${days} days of full access` : '') + '</div>' +
         (qr ? `<div class="pay-qr">${qr}</div>` : '') +
-        `<div class="pay-addr"><span id="payAddr">${escapeHtml(p.address)}</span><button class="pay-copy" id="payCopy">Copy</button></div>` +
-        `<a class="pay-cta pay-wallet" href="${escapeHtml(p.solanaPay)}" style="margin-top:14px">Open in wallet</a>` +
-        '<div class="pay-status" id="payStatus"><span class="pay-spin"></span><span id="payStatusText">Waiting for your payment…</span></div>' +
-        '<div class="pay-fine">Full access starts as soon as the payment lands, usually under a minute. This address is valid for one hour.</div>' +
-        '<button class="pay-cta alt" onclick="closePay()">Close</button>';
-    document.getElementById('payCopy').onclick = async e => {
-        try { await navigator.clipboard.writeText(p.address); e.target.textContent = 'Copied'; setTimeout(() => { e.target.textContent = 'Copy'; }, 1400); } catch (err) {}
-    };
+        `<div class="pay-addr" id="payAddrRow" title="Tap to copy"><span id="payAddr">${escapeHtml(p.address)}</span><button class="pay-copy fx" id="payCopy" type="button" aria-label="Copy the address">${COPY_ICON}<span class="lbl">Copy</span></button></div>` +
+        `<div class="pay-warn">${uIcon('warn')}<span>${usdc ? '<b>Send SOL or USDC on Solana only.</b>' : '<b>Send SOL on Solana only.</b>'}</span></div>` +
+        `<a class="pay-cta pay-wallet fx" href="${escapeHtml(p.solanaPay)}" style="margin-top:14px">Open in wallet</a>` +
+        '<div class="pay-status" id="payStatus"><span class="pay-pulse"></span><span id="payStatusText">Waiting for your payment…</span></div>' +
+        '<div class="pay-count" id="payCountRow">Address valid for <b id="payCount">--:--</b></div>' +
+        '<div class="pay-bar" id="payBar"><i></i></div>' +
+        '<div class="pay-fine">Full access starts as soon as the payment lands. Pay once, no auto-renew.</div>' +
+        (document.getElementById('payModal').style.display !== 'none' ? '<button class="pay-cta alt fx" onclick="closePay()">Close</button>' : ''));
+    document.getElementById('payCopy').onclick = e => { e.stopPropagation(); copyText(p.address, e.currentTarget, document.getElementById('payAddrRow')); };
+    document.getElementById('payAddrRow').onclick = () => copyText(p.address, document.getElementById('payCopy'), document.getElementById('payAddrRow'));
+    document.querySelectorAll('.amt .pay-copy').forEach(b => { b.onclick = e => copyText(b.dataset.copy, e.currentTarget); });
     stopPay();
     const end = new Date(p.expiresAt).getTime();
     const tick = () => {
         const left = Math.max(0, Math.round((end - Date.now()) / 1000));
-        const el = document.getElementById('payStatusText');
+        const el = document.getElementById('payCount');
         if (!el) return;
         if (left === 0) {
             stopPay();
             document.getElementById('payStatus').innerHTML = '<span id="payStatusText">This address has expired.</span>';
-            document.getElementById('payBody').insertAdjacentHTML('beforeend', '<button class="pay-cta" style="margin-top:10px" onclick="openPay()">Get a new address</button>');
+            document.getElementById('payCountRow').style.display = 'none'; document.getElementById('payBar').style.display = 'none';
+            document.getElementById('plCard').firstElementChild.insertAdjacentHTML('beforeend', '<button class="pay-cta fx" style="margin-top:10px" onclick="renderPayAgain()">Get a new address</button>');
             return;
         }
-        el.textContent = `Waiting for your payment… ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+        el.textContent = fmtClock(left);
+        const bar = document.getElementById('payBar');
+        bar.firstElementChild.style.transform = 'scaleX(' + Math.min(1, left / 3600) + ')';
+        bar.classList.toggle('low', left < 300);
     };
     tick(); pay.tick = setInterval(tick, 1000);
+}
+
+async function renderPayAgain() {
+    const s = await fetch(`${API}/api/manage/subscription`).then(r => r.json()).catch(() => null);
+    if (s && s.status === 'success') { stopPay(); renderIdle(s); }
 }
 
 function startPolling() {
@@ -1565,14 +2042,117 @@ function startPolling() {
     }, 4000);
 }
 
+// A burst of confetti from the middle of the screen, on a canvas that removes itself. CSS/JS only, skipped for reduced motion.
+function confettiBurst() {
+    if (reducedMotion()) return;
+    const cv = document.createElement('canvas'); cv.className = 'pay-confetti';
+    const dpr = Math.min(2, window.devicePixelRatio || 1), W = innerWidth, H = innerHeight;
+    cv.width = W * dpr; cv.height = H * dpr; document.body.appendChild(cv);
+    const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr);
+    const colors = ['#e8ac3f', '#ffe6a6', '#38c98f', '#63a7e8', '#e0a35c', '#ffffff', '#ea5a6e'];
+    const parts = [];
+    for (const side of [0.25, 0.75]) for (let i = 0; i < 90; i++) {
+        const a = -Math.PI / 2 + (Math.random() - .5) * 1.5 + (side === .25 ? .35 : -.35), v = 9 + Math.random() * 11;
+        parts.push({ x: W * side, y: H * .62, vx: Math.cos(a) * v, vy: Math.sin(a) * v, w: 5 + Math.random() * 6, h: 3 + Math.random() * 5,
+            r: Math.random() * 6, vr: (Math.random() - .5) * .5, c: colors[(Math.random() * colors.length) | 0], life: 0 });
+    }
+    const t0 = performance.now();
+    (function frame(now) {
+        const t = now - t0;
+        ctx.clearRect(0, 0, W, H);
+        for (const p of parts) {
+            p.vy += .32; p.vx *= .992; p.vy *= .992; p.x += p.vx; p.y += p.vy; p.r += p.vr;
+            ctx.save(); ctx.globalAlpha = Math.max(0, Math.min(1, (3200 - t) / 900));
+            ctx.translate(p.x, p.y); ctx.rotate(p.r); ctx.scale(1, Math.abs(Math.cos(p.r * 1.7)) * .8 + .2);
+            ctx.fillStyle = p.c; ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); ctx.restore();
+        }
+        if (t < 3200) requestAnimationFrame(frame); else cv.remove();
+    })(t0);
+}
+
 function renderDone(s) {
     pay.done = true;
     const until = s.lifetime ? 'forever' : new Date(s.activeUntil).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-    document.getElementById('payBody').innerHTML =
-        '<div class="pay-check">✓</div><div class="modal-title" id="payTitle">You\'re in</div>' +
-        `<div class="pay-sub">Full access until ${escapeHtml(until)}. Your alerts keep running in Telegram.</div>` +
-        '<button class="pay-cta" onclick="closePay()" style="margin-top:22px">Continue</button>';
+    const chips = ['TICKER', 'BUY SIZE', 'CONTRACT', 'TRADE LINKS', 'LOCK', 'TRENDING', 'LIVE FEED', 'PLAYBOOKS'];
+    setPay(CHECK_SVG + '<div class="pay-win" id="payTitle">You\'re in</div>' +
+        `<div class="pay-sub">Full access until <b>${escapeHtml(until)}</b>. Your alerts keep running in Telegram.</div>` +
+        '<div class="pay-chips">' + chips.map((c, i) => `<span style="--i:${i}">${c}</span>`).join('') + '</div>' +
+        '<button class="pay-cta fx prox" onclick="donePay()" style="margin-top:22px">Continue<span class="arr" aria-hidden="true">→</span></button>');
+    confettiBurst();
 }
+
+/* Buttons that react to the cursor. .fx: hover fill, shine, ripple on press. .prox (the main buttons): they react as the cursor APPROACHES. */
+(function () {
+    const RADIUS = 220;
+    const fine = window.matchMedia ? matchMedia('(hover: hover) and (pointer: fine)') : { matches: false };
+    const ptr = { x: -9999, y: -9999, on: false };
+    const st = new WeakMap();                       // per button: current (lerped) tx, ty, g, sc
+    let raf = 0;
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    function frame() {
+        raf = 0;
+        let busy = false;
+        for (const b of document.querySelectorAll('.fx.prox')) {
+            let s = st.get(b); if (!s) { s = { tx: 0, ty: 0, g: 0, sc: 1, hot: false }; st.set(b, s); }
+            const r = b.getBoundingClientRect();
+            // centre without the pull we applied ourselves (scale is symmetric, so only the translate shifts it)
+            const cx = r.left + r.width / 2 - s.tx, cy = r.top + r.height / 2 - s.ty;
+            let tg = 0, ttx = 0, tty = 0, tsc = 1;
+            if (ptr.on && !b.disabled && b.offsetParent !== null) {
+                const dx = ptr.x - cx, dy = ptr.y - cy;
+                // distance to the button's edge box, so a wide button counts as "near" along its whole length
+                const ex = Math.max(0, Math.abs(dx) - r.width / 2), ey = Math.max(0, Math.abs(dy) - r.height / 2);
+                const d = Math.hypot(ex, ey);
+                const t = clamp(1 - d / RADIUS, 0, 1), e = t * t * (3 - 2 * t);
+                tg = e; tsc = 1 + .05 * e;
+                const len = Math.hypot(dx, dy) || 1;
+                const pull = 10 * e * Math.min(1, len / 60);
+                ttx = dx / len * pull; tty = dy / len * pull;
+                b.style.setProperty('--px', (ptr.x - r.left).toFixed(0) + 'px'); b.style.setProperty('--py', (ptr.y - r.top).toFixed(0) + 'px');
+            }
+            const k = .16;
+            s.g += (tg - s.g) * k; s.sc += (tsc - s.sc) * k; s.tx += (ttx - s.tx) * k; s.ty += (tty - s.ty) * k;
+            b.style.setProperty('--g', s.g.toFixed(3)); b.style.setProperty('--sc', s.sc.toFixed(4));
+            b.style.setProperty('--tx', s.tx.toFixed(2) + 'px'); b.style.setProperty('--ty', s.ty.toFixed(2) + 'px');
+            const hot = s.g > .8;
+            if (hot !== s.hot && b.dataset.hot) {
+                s.hot = hot;
+                const lbl = b.querySelector('.lbl');
+                if (lbl) { if (hot) { b.dataset.cool = lbl.textContent; lbl.textContent = b.dataset.hot; } else if (b.dataset.cool) lbl.textContent = b.dataset.cool; b.classList.toggle('hot', hot); }
+            }
+            if (Math.abs(tg - s.g) > .002 || Math.abs(ttx - s.tx) > .02 || Math.abs(tty - s.ty) > .02 || Math.abs(tsc - s.sc) > .0005) busy = true;
+        }
+        if (busy) raf = requestAnimationFrame(frame);
+    }
+    const kick = () => { if (!raf) raf = requestAnimationFrame(frame); };
+
+    // Only while the gate or the pay modal is on screen: nothing else on the page has these buttons.
+    const proxVisible = () => document.getElementById('payModal').style.display !== 'none' || document.getElementById('subscribeScreen').style.display === 'block';
+    document.addEventListener('pointermove', e => {
+        if (reducedMotion() || !fine.matches) return;
+        if (proxVisible()) { ptr.x = e.clientX; ptr.y = e.clientY; ptr.on = true; kick(); }
+        // plain .fx buttons (not .prox): a small pull while hovered
+        const b = e.target.closest && e.target.closest('.fx:not(.prox)');
+        if (!b || b.disabled) return;
+        const r = b.getBoundingClientRect();
+        const cx = r.left + r.width / 2 - (parseFloat(b.style.getPropertyValue('--tx')) || 0), cy = r.top + r.height / 2 - (parseFloat(b.style.getPropertyValue('--ty')) || 0);
+        const nx = clamp((e.clientX - cx) / (r.width / 2), -1, 1), ny = clamp((e.clientY - cy) / (r.height / 2), -1, 1);
+        b.style.setProperty('--tx', (nx * 6).toFixed(2) + 'px'); b.style.setProperty('--ty', (ny * 4).toFixed(2) + 'px');
+        b.style.setProperty('--px', (e.clientX - r.left).toFixed(0) + 'px'); b.style.setProperty('--py', (e.clientY - r.top).toFixed(0) + 'px');
+    });
+    document.documentElement.addEventListener('pointerleave', () => { ptr.on = false; kick(); });
+    document.addEventListener('pointerout', e => {
+        const b = e.target.closest && e.target.closest('.fx:not(.prox)');
+        if (b && !b.contains(e.relatedTarget)) { b.style.setProperty('--tx', '0px'); b.style.setProperty('--ty', '0px'); }
+    });
+    document.addEventListener('pointerdown', e => {
+        const b = e.target.closest && e.target.closest('.fx');
+        if (!b || b.disabled || reducedMotion()) return;
+        const r = b.getBoundingClientRect(), d = document.createElement('span');
+        d.className = 'rip'; d.style.left = (e.clientX - r.left) + 'px'; d.style.top = (e.clientY - r.top) + 'px';
+        b.appendChild(d); d.addEventListener('animationend', () => d.remove());
+    });
+})();
 
 /* ---------- Settings ---------- */
 
