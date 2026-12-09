@@ -45,6 +45,7 @@ public class PaymentPollerService : BackgroundService
                 await NotifyExpiredTrialsAsync();
                 await SendRemindersAsync();
                 await BackfillSolPricesAsync();
+                await SyncSolPriceFromUsdAsync();
             }
             catch (Exception ex)
             {
@@ -53,6 +54,27 @@ public class PaymentPollerService : BackgroundService
 
             await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
         }
+    }
+
+    // While SubscriptionPriceUsd is set, keep SubscriptionPriceSol = USD / live SOL price, rounded DOWN to 0.01 SOL.
+    // Everything that shows or charges the price (bot messages, /subscribe addresses, /manage, the public site) reads
+    // SubscriptionPriceSol, so they all follow. An address keeps the SOL amount it was created with.
+    private static readonly TimeSpan UsdPriceSyncEvery = TimeSpan.FromSeconds(60);
+    private DateTime _lastUsdPriceSync = DateTime.MinValue;
+    private async Task SyncSolPriceFromUsdAsync()
+    {
+        if (DateTime.UtcNow - _lastUsdPriceSync < UsdPriceSyncEvery) return;
+        _lastUsdPriceSync = DateTime.UtcNow;
+        using var scope = _serviceProvider.CreateScope();
+        var appConfig = scope.ServiceProvider.GetRequiredService<AppConfigService>();
+        var usd = await appConfig.GetSubscriptionPriceUsdAsync();
+        if (usd == null) return;
+        var solUsd = await scope.ServiceProvider.GetRequiredService<SolPriceService>().GetNowAsync();
+        if (solUsd is not > 0) { _logger.LogWarning("USD price set but no SOL price available; SOL price left as is"); return; }
+        var sol = Math.Max(0.01m, Math.Floor(usd.Value / solUsd.Value * 100m) / 100m);
+        if (sol == await appConfig.GetSubscriptionPriceSolAsync()) return;
+        await appConfig.SetAsync("SubscriptionPriceSol", sol.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture), AppConfigService.PriceSolDescription);
+        _logger.LogInformation("Subscription price now {Sol} SOL (= ${Usd} at SOL ${SolUsd})", sol, usd, solUsd);
     }
 
     private async Task BackfillSolPricesAsync()
@@ -68,6 +90,9 @@ public class PaymentPollerService : BackgroundService
     // wallet id -> when its balance was last read. Wallets still inside their 1 h window are read every cycle;
     // older ones (watched for 24 h so a late transfer still counts) only once a minute, to spare the public RPC.
     private readonly Dictionary<long, DateTime> _lastChecked = new();
+    // getTokenAccountsByOwner is the heavy call on the public RPC: look for USDC on an address at most this often (SOL is checked every pass).
+    private static readonly TimeSpan UsdcCheckEvery = TimeSpan.FromSeconds(15);
+    private readonly Dictionary<long, DateTime> _lastUsdcChecked = new();
 
     private async Task PollPendingPaymentsAsync()
     {
@@ -89,7 +114,7 @@ public class PaymentPollerService : BackgroundService
         foreach (var p in pending.Where(p => p.ExpiresAt > now))
             PendingWalletCache[p.ChatId] = p.WalletPublicKey;
 
-        if (pending.Count == 0) { _lastChecked.Clear(); return; }
+        if (pending.Count == 0) { _lastChecked.Clear(); _lastUsdcChecked.Clear(); return; }
 
         foreach (var payment in pending)
         {
@@ -102,7 +127,25 @@ public class PaymentPollerService : BackgroundService
                 // The price the user was shown when the wallet was created, not whatever the config says today.
                 var required = (long)((payment.AmountSol > 0 ? payment.AmountSol : priceSol) * LamportsPerSol);
                 var balance = await GetSolanaBalanceAsync(payment.WalletPublicKey);
-                if (balance < required) continue;
+                string paidCurrency;
+                decimal paidAmount;
+                if (balance >= required)
+                {
+                    paidCurrency = "SOL";
+                    paidAmount = balance / (decimal)LamportsPerSol;
+                }
+                else if (payment.AmountUsdc is > 0)
+                {
+                    // SOL first, then the wallet's USDC (one getTokenAccountsByOwner call, throttled), summed over its token accounts.
+                    // A 429 or any RPC error throws here and lands in the catch below: nothing is confirmed on a failed read.
+                    if (_lastUsdcChecked.TryGetValue(payment.Id, out var lastUsdc) && now - lastUsdc < UsdcCheckEvery) continue;
+                    _lastUsdcChecked[payment.Id] = now;
+                    var usdcRaw = (await SolanaPayments.GetUsdcAccountsAsync(_httpClient, payment.WalletPublicKey)).Aggregate(0UL, (s, a) => s + a.Raw);
+                    if (usdcRaw < SolanaPayments.ToRawUsdc(payment.AmountUsdc.Value)) continue;
+                    paidCurrency = "USDC";
+                    paidAmount = SolanaPayments.FromRawUsdc(usdcRaw);
+                }
+                else continue;
 
                 var user = await dbContext.Users.FirstOrDefaultAsync(u => u.ChatId == payment.ChatId);
                 if (user == null)
@@ -125,7 +168,8 @@ public class PaymentPollerService : BackgroundService
                 await using var tx = await dbContext.Database.BeginTransactionAsync();
                 var claimed = await dbContext.PendingPayments
                     .Where(p => p.Id == payment.Id && !p.IsConfirmed)
-                    .ExecuteUpdateAsync(s => s.SetProperty(p => p.IsConfirmed, true).SetProperty(p => p.ConfirmedAt, (DateTime?)grantAt).SetProperty(p => p.SolPriceUsd, solUsd));
+                    .ExecuteUpdateAsync(s => s.SetProperty(p => p.IsConfirmed, true).SetProperty(p => p.ConfirmedAt, (DateTime?)grantAt).SetProperty(p => p.SolPriceUsd, solUsd)
+                        .SetProperty(p => p.PaidCurrency, (string?)paidCurrency).SetProperty(p => p.PaidAmount, (decimal?)paidAmount));
                 if (claimed == 0) { await tx.RollbackAsync(); continue; }
 
                 user.IsRegisteredNurse = true;
@@ -140,10 +184,10 @@ public class PaymentPollerService : BackgroundService
 
                 await _telegramService.SendPlainMessageAsync(
                     payment.ChatId,
-                    $"✅ Payment received, thank you. Full access is on until {UtcText(expiresAt)} ({subDays} days).\n\nFrom your next alert you'll see the full ticker, buy size and contract. It doesn't renew by itself; I'll remind you 3 days before it ends. Adjust who you follow: /site"
+                    $"✅ Payment received ({(paidCurrency == "USDC" ? Money(paidAmount) : paidAmount.ToString("0.########", System.Globalization.CultureInfo.InvariantCulture))} {paidCurrency}), thank you. Full access is on until {UtcText(expiresAt)} ({subDays} days).\n\nFrom your next alert you'll see the full ticker, buy size and contract. It doesn't renew by itself; I'll remind you 3 days before it ends. Adjust who you follow: /site"
                 );
 
-                _logger.LogInformation("RN access granted for ChatId={ChatId}, wallet={Wallet}, until {Until}", payment.ChatId, payment.WalletPublicKey, expiresAt);
+                _logger.LogInformation("RN access granted for ChatId={ChatId}, wallet={Wallet}, paid {Paid} {Currency}, until {Until}", payment.ChatId, payment.WalletPublicKey, paidAmount, paidCurrency, expiresAt);
             }
             catch (Exception ex)
             {

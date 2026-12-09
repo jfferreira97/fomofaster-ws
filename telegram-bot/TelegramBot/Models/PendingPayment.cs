@@ -17,4 +17,15 @@ public class PendingPayment
 
     // SOL/USD when the payment was confirmed (filled later from past prices when the fetch failed). Null = not known yet.
     public decimal? SolPriceUsd { get; set; }
+
+    // USDC (Solana, 6 decimals) this address accepts as an alternative to AmountSol. Null = SOL only (old rows, or no USD price set).
+    public decimal? AmountUsdc { get; set; }
+
+    // What actually paid it: "SOL" or "USDC", and how much of that currency. Null while unpaid and for rows confirmed before USDC existed (those were SOL).
+    public string? PaidCurrency { get; set; }
+    public decimal? PaidAmount { get; set; }
+
+    // When the dashboard sweep moved the funds to the treasury, and that transaction's signature.
+    public DateTime? SweptAt { get; set; }
+    public string? SweepSignature { get; set; }
 }

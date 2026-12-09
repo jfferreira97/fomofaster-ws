@@ -312,6 +312,10 @@ public class AppDbContext : DbContext
             entity.Property(e => e.WalletPrivateKey).IsRequired().HasMaxLength(200);
             entity.Property(e => e.AmountSol).IsRequired();
             entity.Property(e => e.SolPriceUsd).HasColumnType("decimal(18,4)");
+            entity.Property(e => e.AmountUsdc).HasColumnType("decimal(18,2)");
+            entity.Property(e => e.PaidCurrency).HasMaxLength(10);
+            entity.Property(e => e.PaidAmount).HasColumnType("decimal(28,9)");
+            entity.Property(e => e.SweepSignature).HasMaxLength(120);
             entity.Property(e => e.CreatedAt).IsRequired();
             entity.Property(e => e.ExpiresAt).IsRequired();
             entity.Property(e => e.IsConfirmed).IsRequired();

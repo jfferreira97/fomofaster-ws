@@ -30,13 +30,13 @@ public class TelegramBotPollingService : BackgroundService
     }
 
     // link = the user's smart link (SmartLinkAsync): their settings page, already signed in.
-    private string HelpText(string price, string link) => $@"📚 GROUPCHAT
+    private string HelpText(string price, int days, string link) => $@"📚 GROUPCHAT
 
 ⚙️ [Open your settings]({link}): traders, categories, alert types, chains, all on one page. Already signed in, no password.
 /site - a fresh link to your settings any time{FeedLine()}
 
 /top - top tokens (e.g. /top 1h, /top sol 1d)
-/subscribe - full alerts: ticker, size, contract ({price} SOL / 30 days)
+/subscribe - full alerts: ticker, size, contract ({price} SOL / {days} days)
 
 Reply to any alert:
 unfollow - stop alerts from that trader
@@ -378,6 +378,12 @@ GROUPCHAT is not affiliated with FOMO or Pump.fun.";
     private static readonly System.Text.RegularExpressions.Regex Md2Special = new(@"([_*\[\]()~`>#+\-=|{}.!\\])", System.Text.RegularExpressions.RegexOptions.Compiled);
     private static string Md2(string s) => Md2Special.Replace(s, "\\$1");
     private static string PriceText(decimal v) => v.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+    // USDC amount as charged: whole numbers plain, otherwise 2 decimals ("32", "28.80").
+    private static string UsdcText(decimal v) => v.ToString(v == Math.Truncate(v) ? "0" : "0.00", System.Globalization.CultureInfo.InvariantCulture);
+    // The SOL amount as charged: up to 8 decimals (a code price like 0.405 must not be shown rounded), no trailing zeros.
+    private static string SolText(decimal v) => v.ToString("0.########", System.Globalization.CultureInfo.InvariantCulture);
+    private static async Task<(string Price, int Days)> ConfiguredPriceAsync(AppConfigService cfg) =>
+        (PriceText(await cfg.GetSubscriptionPriceSolAsync()), await cfg.GetSubscriptionDaysAsync());   // SOL only: informational texts never show dollars or USDC
 
     // If Telegram rejects the formatting, resend the same text plain so a user never ends up with no message at all.
     private async Task SendWithFallbackAsync(long chatId, string text, ParseMode mode, IReplyMarkup? markup = null)
@@ -397,7 +403,7 @@ GROUPCHAT is not affiliated with FOMO or Pump.fun.";
     private static bool HasActiveSubscription(Models.User u) =>
         u.IsRN4L || (u.IsRegisteredNurse && u.RNExpiresAt > DateTime.UtcNow);
 
-    // The smart link: the user's own sign-in link to the site. GET /manage redeems ?t= for the session cookie (valid 30 days),
+    // The smart link: the user's own sign-in link to the site. GET /manage redeems ?t= for the session cookie (a long-lived cookie),
     // so whoever taps it lands on their settings already signed in, without knowing any command. It is personal: sent only
     // in this chat. "_" is percent-encoded so a Markdown link around it is never read as italics.
     private async Task<string> SmartLinkAsync(long chatId)
@@ -477,7 +483,7 @@ GROUPCHAT is not affiliated with FOMO or Pump.fun.";
                 try { await scope.ServiceProvider.GetRequiredService<ActiveUserCache>().RefreshNowAsync(); }
                 catch (Exception cacheEx) { _logger.LogWarning(cacheEx, "Active user cache refresh after /start failed"); }
 
-                var startPrice = PriceText(await scope.ServiceProvider.GetRequiredService<AppConfigService>().GetSubscriptionPriceSolAsync());
+                var (startPrice, startDays) = await ConfiguredPriceAsync(scope.ServiceProvider.GetRequiredService<AppConfigService>());
                 var starterLabels = string.Join(", ", starter.Select(id => TraderCategories.All.First(c => c.Id == id).Label));
                 // The same smart link as the button, in the text too, and how to get it back: nobody should have to guess a command.
                 var smart = await SmartLinkAsync(chatId);
@@ -495,13 +501,13 @@ You start on a profile built for signal over noise: *{starterLabels}*. Your sett
 
 ⭐ *Subscribers get a playbook on every trader*: how to play them, hit rate, time to peak, typical entry and their last calls. So you know who to follow, why, and how.
 
-🎁 Your free trial is on, with full alerts, contracts and links. After it: {startPrice} SOL for 30 days, no auto-renew.{XLine("Updates and new features first on")}";
+🎁 Your free trial is on, with full alerts, contracts and links. After it: {startPrice} SOL for {startDays} days, no auto-renew.{XLine("Updates and new features first on")}";
                 }
                 else if (trialGranted)
                 {
                     welcome = $@"👋 *Welcome back to the new GROUPCHAT.*
 
-Your follows came with you. Your free trial is on, everything unlocked. After it: {startPrice} SOL for 30 days, no auto-renew (/subscribe).{settingsLine}";
+Your follows came with you. Your free trial is on, everything unlocked. After it: {startPrice} SOL for {startDays} days, no auto-renew (/subscribe).{settingsLine}";
                 }
                 else if (HasActiveSubscription(newUser))
                 {
@@ -515,7 +521,7 @@ Your follows came with you. Your free trial is on, everything unlocked. After it
                 }
                 else
                 {
-                    welcome = $"👋 *You're back.* Full access isn't active on this account, so alerts show limited details. {startPrice} SOL for 30 days: /subscribe" + settingsLine;
+                    welcome = $"👋 *You're back.* Full access isn't active on this account, so alerts show limited details. {startPrice} SOL for {startDays} days: /subscribe" + settingsLine;
                 }
 
                 await SendWithFallbackAsync(chatId, welcome, ParseMode.Markdown, new InlineKeyboardMarkup(InlineKeyboardButton.WithUrl("⚙️ Open my settings", smart)));
@@ -535,8 +541,8 @@ Your follows came with you. Your free trial is on, everything unlocked. After it
                 break;
 
             case "/help":
-                var helpPrice = PriceText(await scope.ServiceProvider.GetRequiredService<AppConfigService>().GetSubscriptionPriceSolAsync());
-                await SendWithFallbackAsync(chatId, HelpText(helpPrice, await SmartLinkAsync(chatId)), ParseMode.Markdown, await BuildManageButtonAsync(chatId));
+                var (helpPrice, helpDays) = await ConfiguredPriceAsync(scope.ServiceProvider.GetRequiredService<AppConfigService>());
+                await SendWithFallbackAsync(chatId, HelpText(helpPrice, helpDays, await SmartLinkAsync(chatId)), ParseMode.Markdown, await BuildManageButtonAsync(chatId));
                 break;
 
             // /site is the one users are told about; /manage stays for everyone who already knows it.
@@ -715,20 +721,27 @@ Your follows came with you. Your free trial is on, everything unlocked. After it
                         var until = quote.Lifetime ? "forever" : quote.ActiveUntil!.Value.ToString("yyyy-MM-dd HH:mm UTC");
                         await _botClient.SendTextMessageAsync(
                             chatId: chatId,
-                            text: $"✅ You already have full access ({until}). You can renew during the last 3 days.",
+                            text: $"✅ You already have full access ({until}). You can renew during the last {PaymentPollerService.RenewalReminderDays} days.",
                             parseMode: ParseMode.Markdown
                         );
                         break;
                     }
 
-                    var priceText = PriceText(quote.Amount);
-                    var renewLine = quote.Renewing ? Md2("You still have time left on your plan. The new 30 days are added on top, so nothing is lost.") + "\n\n" : "";
+                    var priceText = SolText(quote.Amount);
+                    // The payment message is the one place that offers USDC next to SOL (when the address was opened with a USDC amount).
+                    var payAmounts = quote.AmountUsdc is > 0
+                        ? "*" + Md2(priceText + " SOL") + "*" + Md2(" or ") + "*" + Md2(UsdcText(quote.AmountUsdc.Value) + " USDC") + "*" + Md2(" on Solana")
+                        : "*" + Md2(priceText + " SOL") + "*";
+                    var renewLine = quote.Renewing ? Md2($"You still have time left on your plan. The new {quote.Days} days are added on top, so nothing is lost.") + "\n\n" : "";
 
                     string PaymentText(string headline, string address, string price) =>
                         headline + "\n\n" + renewLine +
-                        Md2("Send ") + "*" + Md2(price + " SOL") + "*" + Md2(" to this address (tap to copy):") + "\n\n" +
+                        Md2("Send ") + payAmounts + Md2(" to this address (tap to copy):") + "\n\n" +
                         "`" + address + "`\n\n" +
                         Md2("Full access starts right away, and there's no auto-renew.");
+
+                    // A button to the website, signed in with the user's own link (the pay screen is on the Subscribe button there).
+                    var payMarkup = new InlineKeyboardMarkup(InlineKeyboardButton.WithUrl("Pay on the website", await SmartLinkAsync(chatId)));
 
                     if (quote.Reused)
                     {
@@ -737,14 +750,14 @@ Your follows came with you. Your free trial is on, everything unlocked. After it
                             ? $"{(int)timeLeft.TotalHours}h {timeLeft.Minutes}m"
                             : $"{(int)timeLeft.TotalMinutes}m";
                         await SendWithFallbackAsync(chatId,
-                            PaymentText("⏳ Your payment address is still active \\(*" + Md2(expiryDisplay) + "* left\\):", quote.Address, priceText),
-                            ParseMode.MarkdownV2);
+                            PaymentText("Your payment address is still active \\(*" + Md2(expiryDisplay) + "* left\\):", quote.Address, priceText),
+                            ParseMode.MarkdownV2, payMarkup);
                         break;
                     }
 
                     await SendWithFallbackAsync(chatId,
-                        PaymentText("💎 *Unlock full alerts: " + Md2(priceText) + " SOL for 30 days*", quote.Address, priceText),
-                        ParseMode.MarkdownV2);
+                        PaymentText("*Unlock full alerts: " + Md2(priceText + " SOL") + " for " + quote.Days + " days*", quote.Address, priceText),
+                        ParseMode.MarkdownV2, payMarkup);
                 }
                 break;
 

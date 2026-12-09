@@ -51,6 +51,7 @@ builder.Services.AddCors(options =>
 builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddScoped<ReferralService>();
 builder.Services.AddScoped<SubscriptionService>(); // the address and price behind /subscribe in the bot and the Subscribe button on /manage // referral codes: attribution, first-month price, per-code counts
+builder.Services.AddScoped<PaymentSweepService>(); // dashboard Sweep All: USDC + SOL from payment wallets to the treasury, gas wallet pays the fees
 builder.Services.AddScoped<ITraderService, TraderService>();
 builder.Services.AddScoped<IChainSettingsService, ChainSettingsService>();
 builder.Services.AddSingleton<ChainSettingsCache>();

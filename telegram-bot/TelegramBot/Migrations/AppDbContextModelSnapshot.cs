@@ -320,6 +320,9 @@ namespace TelegramBot.Migrations
                     b.Property<decimal>("AmountSol")
                         .HasColumnType("TEXT");
 
+                    b.Property<decimal?>("AmountUsdc")
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<long>("ChatId")
                         .HasColumnType("INTEGER");
 
@@ -335,11 +338,25 @@ namespace TelegramBot.Migrations
                     b.Property<bool>("IsConfirmed")
                         .HasColumnType("INTEGER");
 
+                    b.Property<decimal?>("PaidAmount")
+                        .HasColumnType("decimal(28,9)");
+
+                    b.Property<string>("PaidCurrency")
+                        .HasMaxLength(10)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ReferralCode")
                         .HasColumnType("TEXT");
 
                     b.Property<decimal?>("SolPriceUsd")
                         .HasColumnType("decimal(18,4)");
+
+                    b.Property<string>("SweepSignature")
+                        .HasMaxLength(120)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("SweptAt")
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("WalletPrivateKey")
                         .IsRequired()

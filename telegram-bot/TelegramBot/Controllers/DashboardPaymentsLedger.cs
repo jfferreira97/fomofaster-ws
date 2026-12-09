@@ -31,15 +31,31 @@ public partial class DashboardController
 
     private static readonly HttpClient LedgerHttp = new() { Timeout = TimeSpan.FromSeconds(RpcTimeoutSeconds) };
     private static readonly Dictionary<string, (long Lamports, DateTime At)> LedgerBalances = new();
+    private static readonly Dictionary<string, (ulong Raw, DateTime At)> LedgerUsdc = new();   // wallet -> raw USDC in its associated token account
+    private const decimal GasWalletLowSol = 0.01m;   // "gas wallet low" below this
     private static DateTime LedgerFailedAt = DateTime.MinValue; // after a failed lookup, do not retry for RpcRetryAfterSeconds
     private const int RpcRetryAfterSeconds = 30;
     private static readonly SemaphoreSlim LedgerLock = new(1, 1);
 
     private static decimal DustSol => LedgerDustLamports / (decimal)LamportsPerSol;
 
-    private async Task<object> LedgerConfigAsync(int subDays) => new
+    // The gas wallet that pays sweep fees and rent: address (created on first use) and its SOL balance (null = unknown). Never the key.
+    private async Task<(string Address, decimal? Sol)> GasWalletAsync()
     {
+        var address = await _appConfig.GetOrCreateSweepFeePayerAddressAsync();
+        var (bal, _) = await GetLedgerBalancesAsync(new[] { address });
+        return (address, bal.TryGetValue(address, out var b) ? b.Lamports / (decimal)LamportsPerSol : null);
+    }
+
+    private async Task<object> LedgerConfigAsync(int subDays)
+    {
+        var gas = await GasWalletAsync();
+        return new
+        {
+        gasWallet = new { address = gas.Address, sol = gas.Sol, lowBelowSol = GasWalletLowSol, low = gas.Sol != null && gas.Sol < GasWalletLowSol },
+        usdcMint = SolanaPayments.UsdcMint,
         priceSol = await _appConfig.GetSubscriptionPriceSolAsync(),
+        priceUsdSetting = await _appConfig.GetSubscriptionPriceUsdAsync(), // null = price fixed in SOL
         subscriptionDays = subDays,
         dustSol = DustSol,
         expiringSoonDays = PaymentPollerService.RenewalReminderDays,
@@ -50,7 +66,8 @@ public partial class DashboardController
         solUsdNow = await HttpContext.RequestServices.GetRequiredService<SolPriceService>().GetNowAsync(),
         statuses = new { paid = StatusPaid, open = StatusOpen, expired = StatusExpired },
         kinds = new { first = KindFirst, renewal = KindRenewal }
-    };
+        };
+    }
 
     private static DateTime Utc(DateTime d) => DateTime.SpecifyKind(d, DateTimeKind.Utc);
     private static DateTime? Utc(DateTime? d) => d == null ? null : DateTime.SpecifyKind(d.Value, DateTimeKind.Utc);
@@ -64,57 +81,88 @@ public partial class DashboardController
         return Math.Round(v.Count % 2 == 1 ? v[m] : (v[m - 1] + v[m]) / 2, 1);
     }
 
-    // address -> lamports. Only addresses whose cached value is older than RpcCacheSeconds are fetched (getMultipleAccounts,
-    // RpcBatchSize per call). A failed batch leaves the old cached value (if any) and flips Ok to false; it never throws.
-    private async Task<(Dictionary<string, long> Balances, bool Ok)> GetLedgerBalancesAsync(IReadOnlyCollection<string> addresses)
+    private sealed record Balance(long Lamports, ulong? UsdcRaw);
+
+    // wallet -> SOL lamports and (for wallets that were offered USDC) the USDC in its associated token account, raw 6-decimal units.
+    // Only values older than RpcCacheSeconds are fetched, with getMultipleAccounts, RpcBatchSize keys per call: one pass over the
+    // wallets for lamports, one over their derived USDC accounts (jsonParsed). A failed batch leaves the old cached value (if any) and
+    // flips Ok to false; it never throws. UsdcRaw is null when it was not asked for or could not be read.
+    private async Task<(Dictionary<string, Balance> Balances, bool Ok)> GetLedgerBalancesAsync(IReadOnlyCollection<string> addresses, IReadOnlyCollection<string>? usdcWallets = null)
     {
         await LedgerLock.WaitAsync();
         try
         {
             var now = DateTime.UtcNow;
-            var stale = addresses.Distinct().Where(a => !LedgerBalances.TryGetValue(a, out var c) || (now - c.At).TotalSeconds > RpcCacheSeconds).ToList();
             var ok = true;
-            if (stale.Count > 0 && (now - LedgerFailedAt).TotalSeconds < RpcRetryAfterSeconds) { ok = false; stale.Clear(); }
-            foreach (var batch in stale.Chunk(RpcBatchSize))
+            var blocked = (now - LedgerFailedAt).TotalSeconds < RpcRetryAfterSeconds;
+
+            async Task<bool> FetchAsync(List<string> keys, object options, Action<string, JsonElement> store)
             {
-                try
+                foreach (var batch in keys.Chunk(RpcBatchSize))
                 {
-                    var payload = JsonSerializer.Serialize(new
+                    try
                     {
-                        jsonrpc = "2.0",
-                        id = 1,
-                        method = "getMultipleAccounts",
-                        @params = new object[] { batch, new { commitment = "confirmed", encoding = "base64", dataSlice = new { offset = 0, length = 0 } } }
-                    });
-                    using var content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json");
-                    using var resp = await LedgerHttp.PostAsync(LedgerRpcUrl, content);
-                    resp.EnsureSuccessStatusCode();
-                    using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
-                    var values = doc.RootElement.GetProperty("result").GetProperty("value");
-                    var i = 0;
-                    foreach (var v in values.EnumerateArray())
-                        LedgerBalances[batch[i++]] = (v.ValueKind == JsonValueKind.Null ? 0 : v.GetProperty("lamports").GetInt64(), now);
+                        var payload = JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 1, method = "getMultipleAccounts", @params = new object[] { batch, options } });
+                        using var content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json");
+                        using var resp = await LedgerHttp.PostAsync(LedgerRpcUrl, content);
+                        resp.EnsureSuccessStatusCode();
+                        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+                        var i = 0;
+                        foreach (var v in doc.RootElement.GetProperty("result").GetProperty("value").EnumerateArray())
+                            store(batch[i++], v);
+                    }
+                    catch (Exception ex)
+                    {
+                        LedgerFailedAt = DateTime.UtcNow;
+                        _logger.LogWarning(ex, "Payments ledger: balance lookup failed for a batch of {N} addresses", batch.Length);
+                        return false; // the RPC is down or slow: stop here so the request waits at most one timeout
+                    }
                 }
-                catch (Exception ex)
-                {
-                    ok = false;
-                    LedgerFailedAt = DateTime.UtcNow;
-                    _logger.LogWarning(ex, "Payments ledger: balance lookup failed for a batch of {N} addresses", batch.Length);
-                    break; // the RPC is down or slow: stop here so the request waits at most one timeout
-                }
+                return true;
             }
-            var result = new Dictionary<string, long>();
-            foreach (var a in addresses)
-                if (LedgerBalances.TryGetValue(a, out var c)) result[a] = c.Lamports;
+
+            var stale = addresses.Distinct().Where(a => !LedgerBalances.TryGetValue(a, out var c) || (now - c.At).TotalSeconds > RpcCacheSeconds).ToList();
+            if (stale.Count > 0 && blocked) { ok = false; stale.Clear(); }
+            if (stale.Count > 0 && !await FetchAsync(stale, new { commitment = "confirmed", encoding = "base64", dataSlice = new { offset = 0, length = 0 } },
+                    (key, v) => LedgerBalances[key] = (v.ValueKind == JsonValueKind.Null ? 0 : v.GetProperty("lamports").GetInt64(), now))) ok = false;
+
+            // USDC: the associated token account of each wallet (where wallet apps send it).
+            var ataOf = new Dictionary<string, string>();   // ata -> wallet
+            foreach (var w in usdcWallets ?? Array.Empty<string>())
+            {
+                try { ataOf[Solnet.Programs.AssociatedTokenAccountProgram.DeriveAssociatedTokenAccount(new Solnet.Wallet.PublicKey(w), new Solnet.Wallet.PublicKey(SolanaPayments.UsdcMint)).Key] = w; }
+                catch { /* not a valid address: no USDC reading for it */ }
+            }
+            var staleAta = ataOf.Where(kv => !LedgerUsdc.TryGetValue(kv.Value, out var c) || (now - c.At).TotalSeconds > RpcCacheSeconds).Select(kv => kv.Key).ToList();
+            if (staleAta.Count > 0 && ((now - LedgerFailedAt).TotalSeconds < RpcRetryAfterSeconds || !ok)) { ok = false; staleAta.Clear(); }
+            if (staleAta.Count > 0 && !await FetchAsync(staleAta, new { commitment = "confirmed", encoding = "jsonParsed" },
+                    (ata, v) =>
+                    {
+                        ulong raw = 0;
+                        if (v.ValueKind != JsonValueKind.Null && v.GetProperty("data").ValueKind == JsonValueKind.Object)
+                            raw = ulong.Parse(v.GetProperty("data").GetProperty("parsed").GetProperty("info").GetProperty("tokenAmount").GetProperty("amount").GetString()!, CultureInfo.InvariantCulture);
+                        LedgerUsdc[ataOf[ata]] = (raw, now);
+                    })) ok = false;
+
+            var result = new Dictionary<string, Balance>();
+            foreach (var a in addresses.Distinct())
+                if (LedgerBalances.TryGetValue(a, out var c))
+                    result[a] = new Balance(c.Lamports, ataOf.ContainsValue(a) && LedgerUsdc.TryGetValue(a, out var u) ? u.Raw : null);
             return (result, ok);
         }
         finally { LedgerLock.Release(); }
     }
 
-    private sealed record PayRow(int Id, long ChatId, string Wallet, decimal AmountSol, string? Code, DateTime CreatedAt, DateTime ExpiresAt, bool Paid, DateTime? ConfirmedAt, decimal? SolUsd)
+    private sealed record PayRow(int Id, long ChatId, string Wallet, decimal AmountSol, string? Code, DateTime CreatedAt, DateTime ExpiresAt, bool Paid, DateTime? ConfirmedAt, decimal? SolUsd,
+        decimal? AmountUsdc, string? PaidCurrencyRaw, decimal? PaidAmountRaw, DateTime? SweptAt, string? SweepSignature)
     {
-        // Dollars the payment was worth when it was confirmed; null when unpaid or the price is not known yet.
-        public decimal? Usd => Paid && SolUsd != null ? Math.Round(AmountSol * SolUsd.Value, 2) : null;
+        // What paid it: "USDC", or "SOL" (rows confirmed before USDC existed have no stored currency and were SOL). Null while unpaid.
+        public string? Currency => !Paid ? null : string.Equals(PaidCurrencyRaw, "USDC", StringComparison.OrdinalIgnoreCase) ? "USDC" : "SOL";
+        public bool IsUsdc => Currency == "USDC";
+        // How much of that currency: the amount received for USDC, the amount asked for SOL (what the page always showed).
+        public decimal? Received => !Paid ? null : IsUsdc ? PaidAmountRaw ?? AmountUsdc : AmountSol;
+        // Dollars the payment was worth: the USDC received, or the SOL asked times the SOL price at confirmation; null when unpaid or not known yet.
+        public decimal? Usd => !Paid ? null : IsUsdc ? (Received == null ? null : Math.Round(Received.Value, 2)) : SolUsd != null ? Math.Round(AmountSol * SolUsd.Value, 2) : null;
     }
 
     private async Task<List<PayRow>> LoadPayRowsAsync(long? chatId = null)
@@ -122,8 +170,9 @@ public partial class DashboardController
         // Never select the private key.
         var q = _dbContext.PendingPayments.AsNoTracking().AsQueryable();
         if (chatId != null) q = q.Where(p => p.ChatId == chatId);
-        var list = await q.Select(p => new { p.Id, p.ChatId, p.WalletPublicKey, p.AmountSol, p.ReferralCode, p.CreatedAt, p.ExpiresAt, p.IsConfirmed, p.ConfirmedAt, p.SolPriceUsd }).ToListAsync();
-        return list.Select(p => new PayRow(p.Id, p.ChatId, p.WalletPublicKey, p.AmountSol, p.ReferralCode, Utc(p.CreatedAt), Utc(p.ExpiresAt), p.IsConfirmed, Utc(p.ConfirmedAt), p.SolPriceUsd)).ToList();
+        var list = await q.Select(p => new { p.Id, p.ChatId, p.WalletPublicKey, p.AmountSol, p.ReferralCode, p.CreatedAt, p.ExpiresAt, p.IsConfirmed, p.ConfirmedAt, p.SolPriceUsd, p.AmountUsdc, p.PaidCurrency, p.PaidAmount, p.SweptAt, p.SweepSignature }).ToListAsync();
+        return list.Select(p => new PayRow(p.Id, p.ChatId, p.WalletPublicKey, p.AmountSol, p.ReferralCode, Utc(p.CreatedAt), Utc(p.ExpiresAt), p.IsConfirmed, Utc(p.ConfirmedAt), p.SolPriceUsd,
+            p.AmountUsdc, p.PaidCurrency, p.PaidAmount, Utc(p.SweptAt), p.SweepSignature)).ToList();
     }
 
     // The id of each user's earliest confirmed payment = their first payment; later ones are renewals.
@@ -146,16 +195,23 @@ public partial class DashboardController
                 .Select(u => new { u.ChatId, u.Username, u.FirstName }).ToListAsync())
                 .GroupBy(u => u.ChatId).ToDictionary(g => g.Key, g => g.First());
 
-            var (bal, rpcOk) = await GetLedgerBalancesAsync(payments.Select(p => p.Wallet).ToList());
+            var (bal, rpcOk) = await GetLedgerBalancesAsync(payments.Select(p => p.Wallet).ToList(), payments.Where(p => p.AmountUsdc != null).Select(p => p.Wallet).ToList());
             var firstIds = FirstPaymentIds(payments);
+            var gas = await GasWalletAsync();
 
             var rows = payments.OrderByDescending(p => p.CreatedAt).ThenByDescending(p => p.Id).Select(p =>
             {
                 users.TryGetValue(p.ChatId, out var u);
                 var status = StatusOf(p, now);
-                long? lamports = bal.TryGetValue(p.Wallet, out var l) ? l : null;
-                var collected = p.Paid && lamports != null ? lamports <= LedgerDustLamports : (bool?)null;
-                var stuck = !p.Paid && lamports != null && lamports > LedgerDustLamports;
+                bal.TryGetValue(p.Wallet, out var b);
+                long? lamports = b?.Lamports;
+                // USDC only exists on addresses that were offered it; for the others it is a known zero.
+                decimal? balanceUsdc = p.AmountUsdc == null ? (b == null ? null : 0m) : b?.UsdcRaw == null ? null : SolanaPayments.FromRawUsdc(b.UsdcRaw.Value);
+                var known = lamports != null && balanceUsdc != null;
+                var empty = known && lamports <= LedgerDustLamports && balanceUsdc == 0;
+                // Collected: nothing left on the address; when the balance could not be read, the sweep's own record decides.
+                var collected = !p.Paid ? (bool?)null : known ? empty : p.SweptAt != null ? true : (bool?)null;
+                var stuck = !p.Paid && known && !empty;
                 var balanceSol = lamports == null ? (decimal?)null : lamports.Value / (decimal)LamportsPerSol;
                 return new
                 {
@@ -165,19 +221,25 @@ public partial class DashboardController
                     firstName = u?.FirstName,
                     wallet = p.Wallet,
                     amountSol = p.AmountSol,
+                    amountUsdc = p.AmountUsdc,          // null = the address took SOL only
+                    paidCurrency = p.Currency,          // "SOL" | "USDC" | null while unpaid
+                    paidAmount = p.Received,            // in paidCurrency (SOL: the amount asked)
                     solPriceUsd = p.SolUsd,
                     amountUsd = p.Usd,
                     referralCode = p.Code,
                     createdAt = p.CreatedAt,
                     expiresAt = p.ExpiresAt,
                     confirmedAt = p.ConfirmedAt,
+                    sweptAt = p.SweptAt,
+                    sweepSignature = p.SweepSignature,
                     status,
                     minutesToPay = p.Paid && p.ConfirmedAt != null ? Math.Round((p.ConfirmedAt.Value - p.CreatedAt).TotalMinutes, 1) : (double?)null,
                     minutesLeft = status == StatusOpen ? Math.Round((p.ExpiresAt - now).TotalMinutes, 1) : (double?)null,
                     balanceSol,
-                    collected,      // paid and the address is empty (null = balance unknown)
+                    balanceUsdc,
+                    collected,      // paid and the address (SOL and USDC) is empty, or the sweep recorded it when the balance is unknown
                     stuck,          // not paid, but money sits on the address
-                    underpaid = stuck && balanceSol < p.AmountSol,
+                    underpaid = stuck && balanceSol < p.AmountSol && (p.AmountUsdc == null || balanceUsdc < p.AmountUsdc),
                     kind = p.Paid ? (firstIds.TryGetValue(p.ChatId, out var fid) && fid == p.Id ? KindFirst : KindRenewal) : null
                 };
             }).ToList();
@@ -187,19 +249,25 @@ public partial class DashboardController
             var summary = new
             {
                 paidCount = paidRows.Count,
-                paidSol = paidRows.Sum(r => r.amountSol),
+                paidSol = paidRows.Where(r => r.paidCurrency != "USDC").Sum(r => r.amountSol),   // SOL-paid only
+                paidSolCount = paidRows.Count(r => r.paidCurrency != "USDC"),
+                paidUsdcCount = paidRows.Count(r => r.paidCurrency == "USDC"),
+                paidUsdc = paidRows.Where(r => r.paidCurrency == "USDC").Sum(r => r.paidAmount ?? 0m),
                 paidUsd = paidRows.Sum(r => r.amountUsd ?? 0m),
                 paidUsdMissing = paidRows.Count(r => r.amountUsd == null),
                 firstCount = paidRows.Count(r => r.kind == KindFirst),
                 renewalCount = paidRows.Count(r => r.kind == KindRenewal),
                 collectedCount = paidRows.Count(r => r.collected == true),
-                collectedSol = paidRows.Where(r => r.collected == true).Sum(r => r.amountSol), // approximate: what was asked, not what arrived
+                collectedSol = paidRows.Where(r => r.collected == true && r.paidCurrency != "USDC").Sum(r => r.amountSol), // approximate: what was asked, not what arrived
+                collectedUsdc = paidRows.Where(r => r.collected == true && r.paidCurrency == "USDC").Sum(r => r.paidAmount ?? 0m),
                 waitingCount = paidRows.Count(r => r.collected == false),
                 waitingSol = paidRows.Where(r => r.collected == false).Sum(r => r.balanceSol ?? 0m),
+                waitingUsdc = paidRows.Where(r => r.collected == false).Sum(r => r.balanceUsdc ?? 0m),
                 openCount = rows.Count(r => r.status == StatusOpen),
                 expiredCount = rows.Count(r => r.status == StatusExpired),
                 stuckCount = stuckRows.Count,
-                stuckSol = stuckRows.Sum(r => r.balanceSol ?? 0m)
+                stuckSol = stuckRows.Sum(r => r.balanceSol ?? 0m),
+                stuckUsdc = stuckRows.Sum(r => r.balanceUsdc ?? 0m)
             };
 
             // ---- What to look at ----
@@ -225,17 +293,20 @@ public partial class DashboardController
             var everPaid = payments.Where(p => p.Paid).Select(p => p.ChatId).ToHashSet();
             var neverPaidIds = payments.Where(p => p.CreatedAt >= lookback && !everPaid.Contains(p.ChatId)).Select(p => p.ChatId).Distinct().ToList();
             var underRows = rows.Where(r => r.underpaid).ToList();
-            object Item(string key, string label, string hint, int count, decimal? sol, string filter, List<long>? ids = null) =>
-                new { key, label, hint, count, sol, filter, chatIds = ids?.Take(AttentionMaxChatIds).ToList() };
-            var attention = new List<object>
+            object Item(string key, string label, string hint, int count, decimal? sol, string filter, List<long>? ids = null, decimal? usdc = null) =>
+                new { key, label, hint, count, sol, usdc, filter, chatIds = ids?.Take(AttentionMaxChatIds).ToList() };
+            var attention = new List<object>();
+            if (gas.Sol != null && gas.Sol < GasWalletLowSol)
+                attention.Add(Item("gaslow", "Gas wallet low", $"Send a little SOL (about 0.05) to {gas.Address}. Sweeps of USDC need it to pay fees; with SOL only they fall back to the payment wallet's own SOL.", 1, gas.Sol, "gas"));
+            attention.AddRange(new List<object>
             {
-                Item("stuck", "Money on addresses the bot did not confirm", "Someone paid late or the wrong amount. Check the address and credit or refund by hand.", summary.stuckCount, summary.stuckSol, "stuck"),
-                Item("underpaid", "Underpaid addresses", "Some SOL arrived but less than the price asked.", underRows.Count, underRows.Sum(r => r.balanceSol ?? 0m), "underpaid"),
-                Item("waiting", "Paid, not collected yet", "Run Sweep All below to move it to the treasury.", summary.waitingCount, summary.waitingSol, "waiting"),
+                Item("stuck", "Money on addresses the bot did not confirm", "Someone paid late or the wrong amount. Check the address and credit or refund by hand.", summary.stuckCount, summary.stuckSol, "stuck", null, summary.stuckUsdc),
+                Item("underpaid", "Underpaid addresses", "Some SOL or USDC arrived but less than the price asked.", underRows.Count, underRows.Sum(r => r.balanceSol ?? 0m), "underpaid", null, underRows.Sum(r => r.balanceUsdc ?? 0m)),
+                Item("waiting", "Paid, not collected yet", "Run Sweep All below to move it to the treasury.", summary.waitingCount, summary.waitingSol, "waiting", null, summary.waitingUsdc),
                 Item("expiring", $"Subscriptions ending in the next {PaymentPollerService.RenewalReminderDays} days", "Not renewed yet.", expiringIds.Count, null, "users:expiring", expiringIds),
                 Item("lapsed", $"Subscriptions that ended in the last {ExpiredLookbackDays} days", "Did not renew.", lapsedIds.Count, null, "users:lapsed", lapsedIds),
                 Item("neverpaid", $"Asked for an address, never paid (last {ExpiredLookbackDays} days)", "Opened /subscribe and left.", neverPaidIds.Count, null, "users:neverpaid", neverPaidIds),
-            };
+            });
 
             return Ok(new
             {
@@ -312,7 +383,10 @@ public partial class DashboardController
                     month = key,
                     partial,
                     paidCount = paid.Count,
-                    paidSol = paid.Sum(p => p.AmountSol),
+                    paidSol = paid.Where(p => !p.IsUsdc).Sum(p => p.AmountSol),   // SOL-paid only
+                    paidSolCount = paid.Count(p => !p.IsUsdc),
+                    paidUsdcCount = paid.Count(p => p.IsUsdc),
+                    paidUsdc = paid.Where(p => p.IsUsdc).Sum(p => p.Received ?? 0m),
                     paidUsd = paid.Sum(p => p.Usd ?? 0m),
                     paidUsdMissing = paid.Count(p => p.Usd == null),
                     newPayers = paid.Count(p => firstIds.TryGetValue(p.ChatId, out var fid) && fid == p.Id),
@@ -349,14 +423,17 @@ public partial class DashboardController
             var payments = (await LoadPayRowsAsync(chatId)).OrderByDescending(p => p.CreatedAt).ToList();
             if (u == null && payments.Count == 0) return NotFound(new { status = "error", message = "Unknown user" });
 
-            var (bal, rpcOk) = await GetLedgerBalancesAsync(payments.Select(p => p.Wallet).ToList());
+            var (bal, rpcOk) = await GetLedgerBalancesAsync(payments.Select(p => p.Wallet).ToList(), payments.Where(p => p.AmountUsdc != null).Select(p => p.Wallet).ToList());
             var firstId = FirstPaymentIds(payments).TryGetValue(chatId, out var f) ? f : -1;
             var pays = payments.Select(p =>
             {
-                long? lamports = bal.TryGetValue(p.Wallet, out var l) ? l : null;
+                bal.TryGetValue(p.Wallet, out var b);
+                long? lamports = b?.Lamports;
+                decimal? balanceUsdc = p.AmountUsdc == null ? (b == null ? null : 0m) : b?.UsdcRaw == null ? null : SolanaPayments.FromRawUsdc(b.UsdcRaw.Value);
                 return new
                 {
-                    id = p.Id, wallet = p.Wallet, amountSol = p.AmountSol, solPriceUsd = p.SolUsd, amountUsd = p.Usd, referralCode = p.Code,
+                    id = p.Id, wallet = p.Wallet, amountSol = p.AmountSol, amountUsdc = p.AmountUsdc, paidCurrency = p.Currency, paidAmount = p.Received,
+                    solPriceUsd = p.SolUsd, amountUsd = p.Usd, referralCode = p.Code, sweptAt = p.SweptAt, balanceUsdc,
                     createdAt = p.CreatedAt, expiresAt = p.ExpiresAt, confirmedAt = p.ConfirmedAt,
                     status = StatusOf(p, now),
                     minutesToPay = p.Paid && p.ConfirmedAt != null ? Math.Round((p.ConfirmedAt.Value - p.CreatedAt).TotalMinutes, 1) : (double?)null,
@@ -462,7 +539,8 @@ public partial class DashboardController
                 totals = new
                 {
                     paidCount = paidOnes.Count,
-                    paidSol = paidOnes.Sum(p => p.AmountSol),
+                    paidSol = paidOnes.Where(p => !p.IsUsdc).Sum(p => p.AmountSol),
+                    paidUsdc = paidOnes.Where(p => p.IsUsdc).Sum(p => p.Received ?? 0m),
                     paidUsd = paidOnes.Sum(p => p.Usd ?? 0m),
                     requests = payments.Count,
                     lastPaidAt = lastPaid,

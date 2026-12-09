@@ -95,6 +95,9 @@ public class ManageController : ControllerBase
     private static object PaymentShape(PaymentQuote q) => new
     {
         amount = q.Amount,
+        priceUsd = q.PriceUsd,
+        amountUsdc = q.AmountUsdc,   // null = this address takes SOL only
+        days = q.Days,
         address = q.Address,
         expiresAt = DateTime.SpecifyKind(q.ExpiresAt, DateTimeKind.Utc),
         renewing = q.Renewing,
@@ -112,8 +115,10 @@ public class ManageController : ControllerBase
 
         var now = DateTime.UtcNow;
         var hasAccess = user.IsRN4L || (user.IsRegisteredNurse && user.RNExpiresAt > now);
-        var canPay = !user.IsRN4L && (!hasAccess || user.RNExpiresAt!.Value - now <= TimeSpan.FromDays(3));
+        var canPay = !user.IsRN4L && (!hasAccess || user.RNExpiresAt!.Value - now <= TimeSpan.FromDays(PaymentPollerService.RenewalReminderDays));
         var open = await _subscriptions.GetOpenAsync(user.ChatId);
+        var baseSol = await _appConfig.GetSubscriptionPriceSolAsync();
+        var baseQuote = await _subscriptions.WithDisplayAsync(new PaymentQuote("ok", baseSol, "", default, false, false, false, null));
         return Ok(new
         {
             status = "success",
@@ -122,7 +127,11 @@ public class ManageController : ControllerBase
             activeUntil = user.IsRN4L || user.RNExpiresAt == null ? null : (DateTime?)DateTime.SpecifyKind(user.RNExpiresAt.Value, DateTimeKind.Utc),
             canPay,
             trialEndsAt = user.TrialExpiresAt == null ? null : (DateTime?)DateTime.SpecifyKind(user.TrialExpiresAt.Value, DateTimeKind.Utc),
-            basePrice = await _appConfig.GetSubscriptionPriceSolAsync(),
+            basePrice = baseSol,
+            basePriceUsd = baseQuote.PriceUsd,
+            baseAmountUsdc = await _appConfig.GetSubscriptionPriceUsdAsync(),   // USDC price at full price; null = USDC not offered
+            days = baseQuote.Days,
+            renewDays = PaymentPollerService.RenewalReminderDays,
             open = open == null ? null : PaymentShape(open),
         });
     }

@@ -13,6 +13,7 @@ public class AppConfigService
     {
         ["TreasuryWalletAddress"]  = "",
         ["SubscriptionPriceSol"]   = "0.3",
+        ["SubscriptionPriceUsd"]   = "",
         ["SubscriptionDays"]       = "30",
         ["NewBotTrialHours"]       = "12",
         ["ConfluenceEnabled"]                  = "true",
@@ -85,7 +86,8 @@ public class AppConfigService
                     Description = key switch
                     {
                         "TreasuryWalletAddress" => "Solana wallet address to sweep payments into",
-                        "SubscriptionPriceSol"  => "SOL required for one subscription period (its length is SubscriptionDays)",
+                        "SubscriptionPriceSol"  => PriceSolDescription,
+                        "SubscriptionPriceUsd"  => PriceUsdDescription,
                         "SubscriptionDays"      => "Days of full access one payment (or a dashboard grant) buys; renewals stack on top of the time left",
                         "NewBotTrialHours"      => "Hours of free full-detail alerts granted once, on a user's first /start on the new bot (only if not already subscribed)",
                         "ConfluenceEnabled"                => "Enable TRENDING confluence alerts (multiple followed traders buying the same token)",
@@ -116,6 +118,16 @@ public class AppConfigService
         return decimal.TryParse(raw, out var val) ? val : 0.3m;
     }
 
+    public const string PriceSolDescription = "SOL required for one subscription period (its length is SubscriptionDays). Overwritten every minute while SubscriptionPriceUsd is set";
+    public const string PriceUsdDescription = "Price in USD for one subscription period. When set above 0, SubscriptionPriceSol is recalculated every minute from it at the live SOL price, rounded down to 0.01 SOL. Empty or 0 = the price is fixed in SOL";
+
+    // The USD price, or null when the price is fixed in SOL.
+    public async Task<decimal?> GetSubscriptionPriceUsdAsync()
+    {
+        var raw = await GetAsync("SubscriptionPriceUsd");
+        return decimal.TryParse(raw, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var val) && val > 0 ? val : null;
+    }
+
     public async Task<int> GetSubscriptionDaysAsync()
     {
         var raw = await GetAsync("SubscriptionDays");
@@ -141,4 +153,38 @@ public class AppConfigService
         await SetAsync("WebSessionSecret", Convert.ToBase64String(secret), "Signing key for manage-page session cookies (auto-generated, do not share)");
         return secret;
     }
+
+    // Config values that must never leave the server: the dashboard's config list masks them and refuses to overwrite them.
+    public const string SweepFeePayerPrivateKeyKey = "SweepFeePayerPrivateKey";
+    public const string SweepFeePayerAddressKey = "SweepFeePayerAddress";
+    public static readonly HashSet<string> SecretKeys = new(StringComparer.OrdinalIgnoreCase) { "WebSessionSecret", SweepFeePayerPrivateKeyKey };
+
+    private readonly SemaphoreSlim _feePayerLock = new(1, 1);
+
+    // The gas wallet ("fee payer"): a hot wallet the app owns, funded by the owner with a little SOL, that pays the fees and the
+    // token-account rent for sweeps, so payment wallets need no SOL of their own. Generated on first use and kept here, like the
+    // web session secret. An existing key is never replaced.
+    public async Task<Solnet.Wallet.Account> GetOrCreateSweepFeePayerAsync()
+    {
+        await _feePayerLock.WaitAsync();
+        try
+        {
+            var existing = await GetAsync(SweepFeePayerPrivateKeyKey);
+            var address = await GetAsync(SweepFeePayerAddressKey);
+            if (!string.IsNullOrEmpty(existing) && !string.IsNullOrEmpty(address))
+                return new Solnet.Wallet.Account(Convert.FromBase64String(existing), new Solnet.Wallet.PublicKey(address).KeyBytes);
+
+            if (!string.IsNullOrEmpty(existing))
+                throw new InvalidOperationException("SweepFeePayerPrivateKey is set but SweepFeePayerAddress is missing; refusing to generate a new wallet over it");
+
+            var (pub, priv) = SubscriptionService.GenerateSolanaKeypair();
+            await SetAsync(SweepFeePayerPrivateKeyKey, priv, "Private key of the gas wallet that pays sweep fees and rent (auto-generated, do not share)");
+            await SetAsync(SweepFeePayerAddressKey, pub, "Address of the gas wallet: send it a little SOL (about 0.05) so sweeps can pay their fees");
+            _logger.LogInformation("Generated the sweep gas wallet {Address}", pub);
+            return new Solnet.Wallet.Account(Convert.FromBase64String(priv), new Solnet.Wallet.PublicKey(pub).KeyBytes);
+        }
+        finally { _feePayerLock.Release(); }
+    }
+
+    public async Task<string> GetOrCreateSweepFeePayerAddressAsync() => (await GetOrCreateSweepFeePayerAsync()).PublicKey.Key;
 }

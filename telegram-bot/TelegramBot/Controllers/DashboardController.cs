@@ -767,7 +767,10 @@ public partial class DashboardController : ControllerBase
     [HttpGet("config")]
     public async Task<IActionResult> GetConfig()
     {
-        var configs = await _appConfig.GetAllAsync();
+        // Secrets (session signing key, gas wallet private key) never leave the server: the value is replaced by a mask.
+        var configs = (await _appConfig.GetAllAsync()).Select(c => AppConfigService.SecretKeys.Contains(c.Key)
+            ? new AppConfig { Id = c.Id, Key = c.Key, Value = string.IsNullOrEmpty(c.Value) ? "" : "(hidden)", Description = c.Description, UpdatedAt = c.UpdatedAt }
+            : c).ToList();
         return Ok(new { status = "success", configs });
     }
 
@@ -844,6 +847,8 @@ public partial class DashboardController : ControllerBase
     [HttpPost("config")]
     public async Task<IActionResult> SetConfig([FromBody] SetConfigRequest request)
     {
+        if (AppConfigService.SecretKeys.Contains(request.Key) || request.Key == AppConfigService.SweepFeePayerAddressKey)
+            return BadRequest(new { status = "error", message = "This value is managed by the server and cannot be changed here." });
         try
         {
             await _appConfig.SetAsync(request.Key, request.Value, request.Description);
@@ -856,6 +861,8 @@ public partial class DashboardController : ControllerBase
         }
     }
 
+    // Sweeps every confirmed payment wallet to the treasury: USDC and SOL in one transaction per wallet, fees and rent paid by the
+    // gas wallet (PaymentSweepService). Moves real money; the page asks for confirmation first.
     [HttpPost("payments/sweep")]
     public async Task<IActionResult> SweepPayments()
     {
@@ -865,65 +872,21 @@ public partial class DashboardController : ControllerBase
             if (string.IsNullOrWhiteSpace(treasury))
                 return BadRequest(new { status = "error", message = "Treasury wallet not configured. Set TreasuryWalletAddress in Config tab." });
 
-            var confirmed = await _dbContext.PendingPayments
-                .Where(p => p.IsConfirmed)
-                .ToListAsync();
+            var sweeper = HttpContext.RequestServices.GetRequiredService<PaymentSweepService>();
+            var outcome = await sweeper.SweepAsync(treasury.Trim(), CancellationToken.None); // not tied to the request: a dropped connection must not abandon a half-done sweep
+            if (outcome == null)
+                return Conflict(new { status = "error", message = "A sweep is already running." });
 
-            if (confirmed.Count == 0)
-                return Ok(new { status = "success", swept = 0, message = "No confirmed payments to sweep." });
-
-            var rpcClient = Solnet.Rpc.ClientFactory.GetClient("https://api.mainnet-beta.solana.com");
-            var treasuryPubkey = new Solnet.Wallet.PublicKey(treasury);
-
-            int swept = 0;
-            var errors = new List<string>();
-
-            foreach (var payment in confirmed)
+            var errors = outcome.Results.Where(r => r.Error != null).Select(r => $"{r.Wallet}: {r.Error}").ToList();
+            return Ok(new
             {
-                try
-                {
-                    var privateKeyBytes = Convert.FromBase64String(payment.WalletPrivateKey);
-                    var pubkey = new Solnet.Wallet.PublicKey(payment.WalletPublicKey);
-                    var account = new Solnet.Wallet.Account(privateKeyBytes, pubkey.KeyBytes);
-
-                    var balanceRes = await rpcClient.GetBalanceAsync(account.PublicKey);
-                    if (!balanceRes.WasSuccessful || balanceRes.Result.Value == 0)
-                        continue;
-
-                    var lamports = balanceRes.Result.Value;
-                    // Reserve the tx fee (SweepFeeLamports)
-                    var sendLamports = lamports > SweepFeeLamports ? lamports - SweepFeeLamports : 0;
-                    if (sendLamports == 0) continue;
-
-                    var blockHashRes = await rpcClient.GetLatestBlockHashAsync();
-                    if (!blockHashRes.WasSuccessful) continue;
-
-                    var tx = new Solnet.Rpc.Builders.TransactionBuilder()
-                        .SetRecentBlockHash(blockHashRes.Result.Value.Blockhash)
-                        .SetFeePayer(account.PublicKey)
-                        .AddInstruction(Solnet.Programs.SystemProgram.Transfer(
-                            account.PublicKey, treasuryPubkey, sendLamports))
-                        .Build(account);
-
-                    var sendRes = await rpcClient.SendTransactionAsync(tx, commitment: Solnet.Rpc.Types.Commitment.Confirmed);
-                    if (sendRes.WasSuccessful)
-                    {
-                        swept++;
-                        _logger.LogInformation("Swept {Lamports} lamports from {Wallet} → {Treasury}, sig={Sig}",
-                            sendLamports, payment.WalletPublicKey, treasury, sendRes.Result);
-                    }
-                    else
-                    {
-                        errors.Add($"{payment.WalletPublicKey[..8]}: {sendRes.Reason}");
-                    }
-                }
-                catch (Exception ex)
-                {
-                    errors.Add($"{payment.WalletPublicKey[..8]}: {ex.Message}");
-                }
-            }
-
-            return Ok(new { status = "success", swept, errors });
+                status = "success",
+                swept = outcome.Swept,
+                alreadyEmpty = outcome.AlreadyEmpty,
+                errors,
+                results = outcome.Results.Select(r => new { wallet = r.Wallet, currency = r.Currency, usdc = r.Usdc, sol = r.Sol, signature = r.Signature, error = r.Error, mode = r.Mode }),
+                gasWallet = new { address = outcome.GasWallet, sol = outcome.GasSol, funded = outcome.GasFunded }
+            });
         }
         catch (Exception ex)
         {

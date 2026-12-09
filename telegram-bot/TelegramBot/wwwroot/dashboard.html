@@ -935,6 +935,7 @@
                                     <th>User</th>
                                     <th>Status</th>
                                     <th class="r">Asked</th>
+                                    <th>Currency</th>
                                     <th>Created</th>
                                     <th>Paid</th>
                                     <th class="r">On address now</th>
@@ -944,7 +945,7 @@
                                 </tr>
                             </thead>
                             <tbody id="ledgerBody">
-                                <tr><td colspan="9" style="text-align:center;color:#8a96a0;">Loading...</td></tr>
+                                <tr><td colspan="10" style="text-align:center;color:#8a96a0;">Loading...</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -960,6 +961,7 @@
                                     <th>Month</th>
                                     <th class="r">Paid</th>
                                     <th class="r">SOL</th>
+                                    <th class="r">USDC</th>
                                     <th class="r">USD</th>
                                     <th class="r">New / renewal</th>
                                     <th class="r">With a code</th>
@@ -971,7 +973,7 @@
                                     <th class="r">Active at end</th>
                                 </tr>
                             </thead>
-                            <tbody id="monthlyBody"><tr><td colspan="12" style="text-align:center;color:#8a96a0;">Loading...</td></tr></tbody>
+                            <tbody id="monthlyBody"><tr><td colspan="13" style="text-align:center;color:#8a96a0;">Loading...</td></tr></tbody>
                         </table>
                     </div>
                     <div class="settings-section">
@@ -993,7 +995,7 @@
                             <button onclick="loadPayments()" class="btn btn-secondary btn-sm">Refresh</button>
                         </div>
                         <div class="danger-bar">
-                            <span>Sweep All sends every confirmed payment wallet to the treasury. It moves real SOL, so it asks you to confirm first.</span>
+                            <span>Sweep All sends every confirmed payment wallet to the treasury. It moves real USDC and SOL, one transaction per wallet, with fees paid by the gas wallet (its address and balance are under Payments above), so it asks you to confirm first.</span>
                             <button onclick="sweepPayments()" class="btn btn-danger btn-solid btn-sm">💸 Sweep All</button>
                         </div>
                         <table id="paymentsTable">
@@ -1211,9 +1213,12 @@
         // Payments tab state and display constants (declared up here because the tab loads while the page boots)
         let ledgerData = null, monthlyData = null, ledgerChatFilter = null;
         const LEDGER_TINY_SOL = 0.0005;   // display only: below this, show 6 decimals instead of 4
-        const LEDGER_COLS = 9;
+        const LEDGER_COLS = 10;
         const ledgerEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         const ledgerSol = n => n == null ? '?' : (Math.abs(n) < LEDGER_TINY_SOL && n !== 0 ? n.toFixed(6) : Number(n.toFixed(4)).toString());
+        const ledgerUsdc = n => n == null ? '?' : Number(Number(n).toFixed(2)).toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(Number(n)) ? 0 : 2 });
+        // "0.51 SOL" / "32 USDC" / both, for the amounts a row or tile holds.
+        const ledgerMoney = (sol, usdc) => [sol ? ledgerSol(sol) + ' SOL' : '', usdc ? ledgerUsdc(usdc) + ' USDC' : ''].filter(Boolean).join(' + ') || '0';
         const ledgerUtc = d => d ? new Date(d).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '';
         const ledgerDay = d => d ? new Date(d).toISOString().slice(0, 10) : '—';
         const ledgerDur = m => m == null ? '' : m < 1 ? '<1m' : m < 90 ? Math.round(m) + 'm' : m < 2880 ? (m / 60).toFixed(1).replace(/\.0$/, '') + 'h' : Math.round(m / 1440) + 'd';
@@ -2443,10 +2448,10 @@
             const full = ms.filter(m => !m.partial).slice(0, 3);
             const cnt = sum(full, 'paidCount');
             return {
-                allUsd: s ? s.paidUsd : sum(ms, 'paidUsd'), allSol: s ? s.paidSol : sum(ms, 'paidSol'), allCount: s ? s.paidCount : sum(ms, 'paidCount'),
+                allUsdc: s ? s.paidUsdc : sum(ms, 'paidUsdc'), allUsd: s ? s.paidUsd : sum(ms, 'paidUsd'), allSol: s ? s.paidSol : sum(ms, 'paidSol'), allCount: s ? s.paidCount : sum(ms, 'paidCount'),
                 cur: ms[0], prev: ms[1],
                 avgUsd: cnt ? sum(full, 'paidUsd') / cnt : null,
-                priceSol: c.priceSol, solUsd: c.solUsdNow, priceUsd: c.solUsdNow ? c.priceSol * c.solUsdNow : null, days: c.subscriptionDays
+                priceSol: c.priceSol, usdSetting: c.priceUsdSetting, solUsd: c.solUsdNow, priceUsd: c.solUsdNow ? c.priceSol * c.solUsdNow : null, days: c.subscriptionDays
             };
         }
         function renderRevenue() {
@@ -2456,11 +2461,11 @@
             const low = r.priceUsd != null && r.avgUsd != null && r.priceUsd < r.avgUsd * 0.8;
             el.innerHTML = `
                 <div class="rev-tile"><div class="k">Revenue, all time</div><div class="v green">${revUsd(r.allUsd)}</div>
-                    <div class="s"><b>${ledgerEsc(ledgerSol(r.allSol))} SOL</b> · ${r.allCount} payments</div></div>
+                    <div class="s"><b>${ledgerEsc(ledgerMoney(r.allSol, r.allUsdc))}</b> · ${r.allCount} payments</div></div>
                 <div class="rev-tile"><div class="k">This month (${ledgerEsc(cur.month || '')}, so far)</div><div class="v">${revUsd(cur.paidUsd)}</div>
                     <div class="s">${cur.paidCount || 0} payments · last month <b>${revUsd(prev.paidUsd)}</b> (${prev.paidCount || 0})</div></div>
                 <div class="rev-tile"><div class="k">Price now</div><div class="v${low ? ' warn' : ''}">${r.priceUsd != null ? '≈' + revUsd(r.priceUsd) : '?'}</div>
-                    <div class="s"><b>${ledgerEsc(ledgerSol(r.priceSol))} SOL / ${r.days} days</b> · SOL ${r.solUsd ? '$' + ledgerEsc(Number(r.solUsd).toFixed(2)) : '?'}${r.avgUsd != null ? '<br>last 3 months paid <b>' + revUsd(r.avgUsd) + '</b> per payment on average' : ''}</div></div>
+                    <div class="s"><b>${ledgerEsc(ledgerSol(r.priceSol))} SOL / ${r.days} days</b>${r.usdSetting ? ' · set to <b>$' + ledgerEsc(r.usdSetting) + '</b>' : ' · fixed in SOL'} · SOL ${r.solUsd ? '$' + ledgerEsc(Number(r.solUsd).toFixed(2)) : '?'}${r.avgUsd != null ? '<br>last 3 months paid <b>' + revUsd(r.avgUsd) + '</b> per payment on average' : ''}</div></div>
                 <div class="rev-tile"><div class="k">Paying subscribers now</div><div class="v">${cur.activeAtEnd ?? '?'}</div>
                     <div class="s">${cur.churned || 0} ran out this month without renewing</div></div>`;
             renderRevPill();
@@ -2487,7 +2492,7 @@
             if (m.status === 'fulfilled' && m.value.months) { monthlyData = m.value; renderMonthly(); }
             else {
                 console.error('Failed to load monthly stats', m.reason);
-                document.getElementById('monthlyBody').innerHTML = '<tr><td colspan="12" style="text-align:center;color:var(--red);">Could not load the monthly stats</td></tr>';
+                document.getElementById('monthlyBody').innerHTML = '<tr><td colspan="13" style="text-align:center;color:var(--red);">Could not load the monthly stats</td></tr>';
             }
             renderRevenue();
             if (ledgerCfg() && typeof paymentsData !== 'undefined' && paymentsData.length) renderPaymentsTable(); // grant buttons name the configured days
@@ -2496,7 +2501,8 @@
         function renderConfigLine() {
             const c = ledgerCfg();
             document.getElementById('ledgerConfig').innerHTML = !c ? '' :
-                `<b>Settings in use:</b> price ${ledgerEsc(ledgerSol(c.priceSol))} SOL · ${c.subscriptionDays} days per payment · an address counts as empty at or under ${ledgerEsc(c.dustSol)} SOL · "ending soon" = ${c.expiringSoonDays} days · recent = last ${c.lookbackDays} days · balances cached ${c.balanceCacheSeconds} s${c.solUsdNow ? ' · SOL now $' + ledgerEsc(Number(c.solUsdNow).toFixed(2)) + ' (price now ≈ $' + ledgerEsc((c.priceSol * c.solUsdNow).toFixed(2)) + ')' : ''} · USD = SOL × the SOL price when each payment was confirmed`;
+                `<b>Settings in use:</b> price ${ledgerEsc(ledgerSol(c.priceSol))} SOL${c.priceUsdSetting ? ' (from $' + ledgerEsc(c.priceUsdSetting) + ', rounded down)' : ''} · ${c.subscriptionDays} days per payment · an address counts as empty at or under ${ledgerEsc(c.dustSol)} SOL · "ending soon" = ${c.expiringSoonDays} days · recent = last ${c.lookbackDays} days · balances cached ${c.balanceCacheSeconds} s${c.solUsdNow ? ' · SOL now $' + ledgerEsc(Number(c.solUsdNow).toFixed(2)) + ' (price now ≈ $' + ledgerEsc((c.priceSol * c.solUsdNow).toFixed(2)) + ')' : ''} · USD = the USDC received, or SOL × the SOL price when each payment was confirmed`
+                + (c.gasWallet ? `<br><b>Gas wallet</b> (pays sweep fees; send it about 0.05 SOL): <span class="mono">${ledgerEsc(c.gasWallet.address)}</span> <button class="btn btn-secondary btn-sm" data-copy="${ledgerEsc(c.gasWallet.address)}" onclick="copyText(this.dataset.copy, this)">Copy</button> · <b${c.gasWallet.low ? ' style="color:var(--red)"' : ''}>${c.gasWallet.sol == null ? '?' : ledgerEsc(ledgerSol(c.gasWallet.sol))} SOL</b>${c.gasWallet.low ? ' <span class="badge badge-red">low</span>' : ''}` : '');
         }
 
         function renderAttention() {
@@ -2506,7 +2512,7 @@
             box.innerHTML = items.map((a, i) => `<button type="button" class="attn-item${a.count ? ' hot' : ' zero'}${red[a.key] && a.count ? ' red' : ''}" onclick="applyAttention(${i})">
                 <span class="n">${a.count}</span>
                 <span class="t"><b>${ledgerEsc(a.label)}</b><span>${ledgerEsc(a.hint)}</span></span>
-                ${a.sol != null && a.count ? `<span class="sol">${ledgerEsc(ledgerSol(a.sol))} SOL</span>` : ''}
+                ${(a.sol != null || a.usdc) && a.count ? `<span class="sol">${ledgerEsc(ledgerMoney(a.sol, a.usdc))}</span>` : ''}
             </button>`).join('') || '<div class="muted">Nothing to show</div>';
         }
 
@@ -2529,11 +2535,11 @@
             renderAttention();
             const tile = (k, n, sub, cls) => `<div class="tile${cls ? ' ' + cls : ''}"><div class="k">${k}</div><div class="n">${n} <small>${sub}</small></div></div>`;
             document.getElementById('ledgerTiles').innerHTML =
-                tile('Paid', s.paidCount, ledgerSol(s.paidSol) + ' SOL · ' + ledgerUsd(s.paidUsd, s.paidUsdMissing) + ' · ' + s.firstCount + ' first, ' + s.renewalCount + ' renewal') +
-                tile('Collected', s.collectedCount, '~' + ledgerSol(s.collectedSol) + ' SOL') +
-                tile('Waiting to collect', ledgerSol(s.waitingSol), 'SOL · ' + s.waitingCount + ' addresses', s.waitingCount > 0 ? 'owed' : '') +
+                tile('Paid', s.paidCount, ledgerMoney(s.paidSol, s.paidUsdc) + ' · ' + ledgerUsd(s.paidUsd, s.paidUsdMissing) + ' · ' + s.firstCount + ' first, ' + s.renewalCount + ' renewal') +
+                tile('Collected', s.collectedCount, '~' + ledgerMoney(s.collectedSol, s.collectedUsdc)) +
+                tile('Waiting to collect', ledgerMoney(s.waitingSol, s.waitingUsdc), s.waitingCount + ' addresses', s.waitingCount > 0 ? 'owed' : '') +
                 tile('Open now', s.openCount, 'addresses') +
-                tile('Stuck', s.stuckCount, s.stuckCount ? ledgerSol(s.stuckSol) + ' SOL' : 'SOL', s.stuckCount > 0 ? 'stuck' : '');
+                tile('Stuck', s.stuckCount, s.stuckCount ? ledgerMoney(s.stuckSol, s.stuckUsdc) : 'SOL / USDC', s.stuckCount > 0 ? 'stuck' : '');
             const warn = document.getElementById('ledgerWarn');
             warn.style.display = ledgerData.balancesOk ? 'none' : '';
             warn.textContent = ledgerData.balancesOk ? '' : 'The Solana RPC did not answer for some addresses, so some balances show "?" or may be a little old.';
@@ -2568,7 +2574,9 @@
                 const paid = r.status === st.paid
                     ? `<span title="${ledgerUtc(r.confirmedAt)}">${ledgerAgo(r.confirmedAt)}</span><br><span class="muted" style="font-size:11.5px;">paid in ${ledgerDur(r.minutesToPay)}${r.kind ? ' · ' + ledgerEsc(r.kind) : ''}</span>`
                     : '—';
-                const bal = r.balanceSol == null ? '<span class="muted">?</span>' : r.balanceSol > cfg.dustSol ? `<b${r.stuck ? ' style="color:var(--red)"' : ''}>${ledgerSol(r.balanceSol)}</b>` : '<span class="muted">0</span>';
+                const solHeld = r.balanceSol != null && r.balanceSol > cfg.dustSol, usdcHeld = r.balanceUsdc != null && r.balanceUsdc > 0;
+                const bal = r.balanceSol == null ? '<span class="muted">?</span>' : (solHeld || usdcHeld) ? `<b${r.stuck ? ' style="color:var(--red)"' : ''}>${ledgerEsc(ledgerMoney(solHeld ? r.balanceSol : 0, usdcHeld ? r.balanceUsdc : 0))}</b>` : '<span class="muted">0</span>';
+                const cur = r.status === st.paid ? `<b>${ledgerEsc(r.paidCurrency || 'SOL')}</b><div class="muted" style="font-size:11.5px;">${ledgerEsc(r.paidCurrency === 'USDC' ? ledgerUsdc(r.paidAmount) : ledgerSol(r.paidAmount))}</div>` : '—';
                 const col = r.status === st.paid
                     ? (r.collected === true ? '<span class="badge badge-green plain">✓ collected</span>' : r.collected === false ? '<span class="badge badge-amber">waiting</span>' : '<span class="muted">?</span>')
                     : r.stuck ? `<span class="badge badge-red">${r.underpaid ? 'underpaid' : 'money, not confirmed'}</span>` : '<span class="muted">—</span>';
@@ -2577,7 +2585,8 @@
                 return `<tr${r.stuck ? ' style="background:var(--red-soft)"' : ''}>
                     <td class="m-lead">${user}</td>
                     <td data-label="Status">${badge}</td>
-                    <td class="r nw" data-label="Asked">${ledgerSol(r.amountSol)} SOL${r.amountUsd != null ? '<div class="muted" title="SOL $' + ledgerEsc(r.solPriceUsd) + ' when paid">$' + ledgerEsc(r.amountUsd.toFixed(2)) + '</div>' : ''}</td>
+                    <td class="r nw" data-label="Asked">${ledgerSol(r.amountSol)} SOL${r.amountUsdc != null ? '<div>or ' + ledgerEsc(ledgerUsdc(r.amountUsdc)) + ' USDC</div>' : ''}${r.amountUsd != null ? '<div class="muted" title="SOL $' + ledgerEsc(r.solPriceUsd) + ' when paid">$' + ledgerEsc(r.amountUsd.toFixed(2)) + '</div>' : ''}</td>
+                    <td class="nw" data-label="Currency">${cur}</td>
                     <td class="nw" data-label="Created" title="${ledgerUtc(r.createdAt)}">${ledgerAgo(r.createdAt)}</td>
                     <td class="nw" data-label="Paid">${paid}</td>
                     <td class="r nw" data-label="On address">${bal}</td>
@@ -2597,7 +2606,8 @@
             document.getElementById('monthlyBody').innerHTML = ms.map(m => `<tr>
                 <td class="m-lead">${ledgerEsc(m.month)}${m.partial ? ' <span class="badge badge-gray plain">partial</span>' : ''}</td>
                 <td class="r nw" data-label="Paid">${m.paidCount}</td>
-                <td class="r nw" data-label="SOL">${ledgerSol(m.paidSol)}</td>
+                <td class="r nw" data-label="SOL">${ledgerSol(m.paidSol)}<div class="muted" style="font-size:11.5px;">${m.paidSolCount} paid</div></td>
+                <td class="r nw" data-label="USDC">${m.paidUsdcCount ? ledgerUsdc(m.paidUsdc) : '—'}<div class="muted" style="font-size:11.5px;">${m.paidUsdcCount} paid</div></td>
                 <td class="r nw" data-label="USD">${ledgerUsd(m.paidUsd, m.paidUsdMissing)}</td>
                 <td class="r nw" data-label="New / renewal">${m.newPayers} / ${m.renewals}</td>
                 <td class="r nw" data-label="With a code">${m.referralCount ? m.referralCount + ' · ' + ledgerSol(m.referralSol) + ' SOL' : '—'}</td>
@@ -2665,19 +2675,20 @@
                 ['Expires', a.isRN4L ? 'never (lifetime)' : a.expiresAt ? ledgerEsc(ledgerUtc(a.expiresAt)) + ' <span class="muted">(' + ledgerDays(a.daysLeft) + ')</span>' : '—'],
             ]) : '<div class="muted">No user row</div>');
             h += '<h4>Payments</h4>' + kv([
-                ['Paid in total', `${ledgerEsc(ledgerSol(t.paidSol))} SOL (${ledgerUsd(t.paidUsd, 0)}) in ${t.paidCount} payment(s)`],
+                ['Paid in total', `${ledgerEsc(ledgerMoney(t.paidSol, t.paidUsdc))} (${ledgerUsd(t.paidUsd, 0)}) in ${t.paidCount} payment(s)`],
                 ['Addresses asked', String(t.requests)],
                 ['Last paid', t.lastPaidAt ? when(t.lastPaidAt) : 'never'],
             ]);
             if (d.payments.length) {
-                h += '<div class="drawer-scroll"><table class="dtable"><thead><tr><th>Created</th><th>Status</th><th class="r">SOL</th><th class="r">USD</th><th>Paid</th><th class="r">Now</th><th>Code</th><th>Address</th></tr></thead><tbody>' +
+                h += '<div class="drawer-scroll"><table class="dtable"><thead><tr><th>Created</th><th>Status</th><th class="r">Asked</th><th>In</th><th class="r">USD</th><th>Paid</th><th class="r">Now</th><th>Code</th><th>Address</th></tr></thead><tbody>' +
                     d.payments.map(p => `<tr>
                         <td class="nw" title="${ledgerUtc(p.createdAt)}">${ledgerDay(p.createdAt)}</td>
                         <td class="nw">${ledgerEsc(p.status)}${p.kind ? ' · ' + ledgerEsc(p.kind) : ''}</td>
-                        <td class="r nw">${ledgerSol(p.amountSol)}</td>
+                        <td class="r nw">${ledgerSol(p.amountSol)}${p.amountUsdc != null ? ' / ' + ledgerEsc(ledgerUsdc(p.amountUsdc)) + ' USDC' : ''}</td>
+                        <td class="nw">${p.paidCurrency ? ledgerEsc(p.paidCurrency) : '—'}</td>
                         <td class="r nw">${p.amountUsd != null ? '$' + ledgerEsc(p.amountUsd.toFixed(2)) : '—'}</td>
                         <td class="nw">${p.status === st.paid ? ledgerDay(p.confirmedAt) + ' (' + ledgerDur(p.minutesToPay) + ')' : '—'}</td>
-                        <td class="r nw">${p.balanceSol == null ? '?' : p.balanceSol > c.dustSol ? ledgerSol(p.balanceSol) : '0'}</td>
+                        <td class="r nw">${p.balanceSol == null ? '?' : (p.balanceSol > c.dustSol || p.balanceUsdc > 0) ? ledgerEsc(ledgerMoney(p.balanceSol > c.dustSol ? p.balanceSol : 0, p.balanceUsdc)) : '0'}</td>
                         <td>${p.referralCode ? ledgerEsc(p.referralCode) : '—'}</td>
                         <td class="mono nw"><a href="https://solscan.io/account/${encodeURIComponent(p.wallet)}" target="_blank" rel="noopener">${ledgerEsc(p.wallet.slice(0, 4) + '...' + p.wallet.slice(-4))}</a></td>
                     </tr>`).join('') + '</tbody></table></div>';
@@ -3022,13 +3033,15 @@
         }
 
         async function sweepPayments() {
-            if (!confirm('Sweep all confirmed payment wallets to treasury? This sends real SOL transactions.')) return;
+            if (!confirm('Sweep all confirmed payment wallets to the treasury? This sends real USDC and SOL transactions.')) return;
             try {
                 const res = await fetch('/api/dashboard/payments/sweep', { method: 'POST' });
                 const data = await res.json();
                 if (data.status === 'success') {
-                    const errMsg = data.errors?.length ? `\nErrors: ${data.errors.join(', ')}` : '';
-                    alert(`Swept ${data.swept} wallet(s).${errMsg}`);
+                    const lines = (data.results || []).map(r => `${r.wallet}  ${r.currency} ${r.usdc ? r.usdc + ' USDC ' : ''}${r.sol ? r.sol + ' SOL ' : ''}${r.error ? ' ERROR: ' + r.error : ' ok ' + (r.signature || '')}`);
+                    const gas = data.gasWallet ? `\nGas wallet ${data.gasWallet.address}: ${data.gasWallet.sol} SOL${data.gasWallet.funded ? '' : ' (low: fund it)'}` : '';
+                    alert(`Swept ${data.swept} wallet(s), ${data.alreadyEmpty || 0} already empty.${lines.length ? '\n\n' + lines.join('\n') : ''}${gas}`);
+                    if (typeof loadLedger === 'function') loadLedger();
                 } else {
                     alert('Error: ' + data.message);
                 }
