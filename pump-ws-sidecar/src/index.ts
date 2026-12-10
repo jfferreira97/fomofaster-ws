@@ -44,7 +44,7 @@ const lean = async (p: import('playwright').Page): Promise<void> => {
 // `maxAgeSeconds` ("Never poll faster than this"), and live news comes over NATS (see stream.ts).
 // Hammering it at 2 req/s got this IP a Cloudflare challenge, so polling is now a safety net:
 // slow while the live stream is healthy, a little quicker (never faster than maxAge) while it is not.
-const STREAM_FALLBACK_POLL_MS = Number(process.env.STREAM_FALLBACK_POLL_MS) || 30_000;
+const STREAM_FALLBACK_POLL_MS = Number(process.env.STREAM_FALLBACK_POLL_MS) || 120_000;   // pump.fun's page does not poll at all while live
 const DEGRADED_POLL_MS = Number(process.env.POLL_INTERVAL_MS) || 2_000;   // the server memoizes the first page for 2s: no point asking faster
 const MIN_POLL_GAP_MS = 400;          // never two fetches closer than this, whatever rings the doorbell
 const RATE_LIMIT_BACKOFF_MS = 30_000;
@@ -60,6 +60,26 @@ const PROBE_FAILURES_BEFORE_RELOAD = 3;
 // by id downstream (seenTrades / claimed / the backend), so both pages delivering the same event is harmless. The browser, its cookies
 // and the Cloudflare clearance stay as they are.
 const PAGE_REFRESH_MS = (Number(process.env.PAGE_REFRESH_HOURS) || 8) * 60 * 60_000;
+
+// A live "callout" event, reshaped into the feed row the rest of the pipeline (transformItem, the backend's raw store) expects.
+// Event: { kind, id, createdAt, author, coin:{mint,chainId,symbol,imageUri}, callout:{costBasisUsd, ..., callout:{calloutId, thesis, calloutMarketCap}} }.
+function calloutFromEvent(raw: unknown): PumpFeedItem | null {
+  const e = raw as { kind?: string; stub?: unknown; createdAt?: string; author?: { userId?: string; userName?: string; walletAddress?: string | null };
+    coin?: { mint?: string; chainId?: number; symbol?: string; imageUri?: string };
+    callout?: { costBasisUsd?: number | null; callout?: { calloutId?: string; thesis?: string; calloutMarketCap?: number | null } } } | null;
+  const c = e?.callout?.callout;
+  if (!e || e.kind !== 'callout' || e.stub || !c?.calloutId || typeof c.thesis !== 'string' || !e.author?.userId || !e.author.userName
+    || !e.coin?.mint || typeof e.coin.chainId !== 'number' || !e.createdAt) return null;
+  return {
+    kind: 'callout',
+    author: { userId: e.author.userId, userName: e.author.userName, walletAddress: e.author.walletAddress ?? null },
+    coinMint: e.coin.mint, chainId: e.coin.chainId, symbol: e.coin.symbol ?? '',
+    marketCap: c.calloutMarketCap ?? null, createdAt: e.createdAt,
+    callout: { calloutId: c.calloutId, thesis: c.thesis },
+    position: { costBasisUsd: e.callout?.costBasisUsd ?? undefined },
+    ...({ coinImage: e.coin.imageUri ?? null, via: 'stream' } as object),
+  } as PumpFeedItem;
+}
 const VERIFIED_SYNC_INTERVAL_MS = Number(process.env.VERIFIED_SYNC_INTERVAL_MS) || 6 * 60 * 60_000; // 6h default
 // Extra connections from Node to the alerts stream next to the page's own (see natsMirror.ts). PUMP_NATS_MIRROR=0 turns them off.
 const MIRROR_CONNECTIONS = process.env.PUMP_NATS_MIRROR === '0' ? 0 : Number(process.env.PUMP_NATS_MIRROR) || 2;
@@ -197,6 +217,7 @@ async function session(firstRun: boolean): Promise<void> {
   let pollInterval: NodeJS.Timeout | undefined;
   let verifiedSyncInterval: NodeJS.Timeout | undefined;
   let followUpTimer: NodeJS.Timeout | undefined;
+  let claimedTotal = 0;   // rows taken from the feed so far: a follow-up fetch is skipped when the ring's own fetch already brought one
   let refreshTimer: NodeJS.Timeout | undefined;
   let triggerInterval: NodeJS.Timeout | undefined;
   let stream: AlertStream | undefined;
@@ -318,6 +339,7 @@ async function session(firstRun: boolean): Promise<void> {
     const claim = (id: string): boolean => {
       if (claimed.has(id)) return false;
       claimed.add(id);
+      claimedTotal++;
       // Set iterates in insertion order, so this evicts oldest-first.
       while (claimed.size > CLAIM_MEMORY) {
         const oldest = claimed.values().next().value as string | undefined;
@@ -325,6 +347,29 @@ async function session(firstRun: boolean): Promise<void> {
         claimed.delete(oldest);
       }
       return true;
+    };
+
+    // One callout / repost / reply, whichever way it arrived (live stream event or feed fetch): claimed by externalId, so the
+    // first copy wins. seenLagMs: pump.fun's createdAt -> the moment we had it. handoffMs: our POSTs to the backend.
+    const ingest = (item: PumpFeedItem, seenAtMs: number, via: string): void => {
+      const transformed = transformItem(item);
+      if (!transformed) return; // update/quote — not ingested (see HANDOFF.md)
+      const id = transformed.externalId;
+      if (!claim(id)) return;   // already handled or in flight
+      const seenLagMs = seenAtMs - Date.parse(transformed.structured.createdAt);
+      void (async () => {
+        try {
+          const p0 = Date.now();
+          const accepted = await postPumpEvent({ ...item, externalId: id });
+          if (!accepted) return;  // duplicate — backend already processed this one
+          await postStructuredPump(transformed.structured);
+          logTiming('item', transformed.structured.kind, id, transformed.structured.symbol,
+            transformed.structured.createdAt, `seenLagMs=${seenLagMs}`, via, `handoffMs=${Date.now() - p0}`);
+        } catch (err) {
+          claimed.delete(id);     // release so a later fetch can retry it
+          console.error(`${ts()} [ingest] process error for externalId=${id}:`, err);
+        }
+      })();
     };
 
     const pollOnce = async (reason: string): Promise<void> => {
@@ -364,27 +409,7 @@ async function session(firstRun: boolean): Promise<void> {
           authFails = 0; authFailSince = null;
           for (const item of probe.data?.items ?? []) {
             if (item.kind === 'trade') { handleTrade(item, t0 + fetchMs); continue; }
-            const transformed = transformItem(item);
-            if (!transformed) continue; // update/quote — not ingested (see HANDOFF.md)
-            const id = transformed.externalId;
-            if (!claim(id)) continue;   // already handled or in flight from an earlier tick
-
-            // seenLagMs: pump.fun's createdAt -> the fetch that first showed it to us returning
-            // (our round trip counts). handoffMs: our POSTs to the backend.
-            const seenLagMs = t0 + fetchMs - Date.parse(transformed.structured.createdAt);
-            void (async () => {
-              try {
-                const p0 = Date.now();
-                const accepted = await postPumpEvent({ ...item, externalId: id });
-                if (!accepted) return;  // duplicate — backend already processed this one
-                await postStructuredPump(transformed.structured);
-                logTiming('item', transformed.structured.kind, id, transformed.structured.symbol,
-                  transformed.structured.createdAt, `seenLagMs=${seenLagMs}`, `fetchMs=${fetchMs}`, `handoffMs=${Date.now() - p0}`);
-              } catch (err) {
-                claimed.delete(id);     // release so a later tick can retry it
-                console.error(`${ts()} [poll] process error for externalId=${id}:`, err);
-              }
-            })();
+            ingest(item, t0 + fetchMs, `fetchMs=${fetchMs}`);
           }
         } catch (err) {
           // A throwing fetch ("Failed to fetch", e.g. a Cloudflare challenge) used to retry every tick,
@@ -398,9 +423,9 @@ async function session(firstRun: boolean): Promise<void> {
       })();
     };
 
-    // The doorbell. For callouts / replies / reposts the live event only says "a new row exists" (pump.fun's
-    // own page then re-fetches the feed), so do exactly that: one fetch now, and one more once the server's
-    // memoized first page (maxAgeSeconds) can have changed.
+    // The doorbell. Trades and callouts are complete in the live event and go out straight from it (as on pump.fun's own page,
+    // which only shows a "new posts" pill for the rest). Reposts and replies need the feed: one fetch now, and one more once the
+    // server's memoized first page (maxAgeSeconds) can have changed, only if the first found nothing.
     ring = (ev: StreamEvent) => {
       if (ev.kind === 'trade') {
         // Self-contained: the site itself inserts a trade straight from the event, so no fetch is needed and
@@ -423,9 +448,21 @@ async function session(firstRun: boolean): Promise<void> {
       }
       const lagMs = ev.createdAt ? ev.receivedAtMs - Date.parse(ev.createdAt) : NaN;
       logTiming('ring', ev.kind, ev.id, `serverToRingMs=${Number.isFinite(lagMs) ? lagMs : ''}`);
+      // Only the kinds we ingest are worth a fetch. "update" and "quote" rings were half of all fetches and brought nothing
+      // we use, and that volume got the alerts feed rate-limited (429 for hours) on 2026-12-07/09 and again on 2026-12-10.
+      if (ev.kind !== 'callout' && ev.kind !== 'repost' && ev.kind !== 'reply') return;
+      // A callout event carries the whole callout (author, coin, thesis, market cap, position): pump.fun's own page never
+      // fetches for it either, so it goes out straight from the event, with no request and no wait for the feed to catch up.
+      if (ev.kind === 'callout') {
+        const item = calloutFromEvent(ev.raw);
+        if (item) { ingest(item, ev.receivedAtMs, 'via=stream'); return; }
+      }
+      // Reposts and replies only name the original callout (not its author or thesis), so those still need the feed.
+      const before = claimedTotal;
       void pollOnce(`ring:${ev.kind}`);
       if (followUpTimer) clearTimeout(followUpTimer);
-      followUpTimer = setTimeout(() => { void pollOnce('ring-followup'); }, Math.max(1_200, lastMaxAgeS * 1_000 + 300));
+      // the follow-up only when that fetch found nothing new (the server's memoized first page had not caught up yet)
+      followUpTimer = setTimeout(() => { if (claimedTotal === before) void pollOnce('ring-followup'); }, Math.max(1_200, lastMaxAgeS * 1_000 + 300));
     };
 
     // Followed traders' buys/sells ride the same feed ("kinds" includes trade): every one is recorded to
