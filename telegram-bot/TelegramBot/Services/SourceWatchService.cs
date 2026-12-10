@@ -15,7 +15,10 @@ public record SidecarReport(DateTime At, string State, DateTime? Since, string? 
 
 // One alert source the watchdog looks after. Silence = the longest gap between two events that is still normal: measured over
 // 14 days in November 2026, pump.fun never went quiet for more than ~4 min and FOMO for ~20 min (early mornings) outside real outages.
-public sealed record WatchedSource(string Name, string Label, string HeartbeatSource, string Site, TimeSpan Silence, string[] LoginCookies);
+// SilenceOnly: a second watch on a sidecar that already has its own (heartbeat, login): only its silence counts, so one outage of the
+// sidecar is not told twice. What = the events the silence is about, as the owner reads it ("trades", "callouts").
+public sealed record WatchedSource(string Name, string Label, string HeartbeatSource, string Site, TimeSpan Silence, string[] LoginCookies,
+    bool SilenceOnly = false, string What = "trades", string? SilenceFix = null);
 
 // The watchdog's verdict on one source. Kind names the problem in a stable way (the texts carry durations that change).
 public record SourceVerdict(string Name, string Label, string State, string? Kind, string? Problem, string? Fix, DateTime? ProblemSince,
@@ -36,6 +39,12 @@ public class SourceWatchService : BackgroundService
         // Short-lived tokens the page renews by itself (privy-token 1 h, pump.fun's auth_token 14 days) are left out on purpose.
         new("fomo", "👀 FOMO (account 2)", "fomo-ws-sidecar", "fomo.family", TimeSpan.FromMinutes(30), new[] { "privy-refresh-token", "privy-session" }),
         new("pump", "💊 pump.fun", "pump-ws-sidecar", "pump.fun", TimeSpan.FromMinutes(10), new[] { "privy-session", "privy-refresh-token" }),
+        // pump.fun callouts, reposts and replies come from a different route than trades (a fetch of the alerts feed after the live
+        // stream rings), and they stopped twice while trades kept flowing: 403 for 6 days (2026-11-30, a missing header) and 429 for
+        // 24 h twice (2026-12-07 and 12-09, too many fetches). Over November the longest normal gap was 39 min, outages 117 min and up.
+        new("pumpcallouts", "💊 pump.fun callouts", "pump-ws-sidecar", "pump.fun", TimeSpan.FromMinutes(60), Array.Empty<string>(),
+            SilenceOnly: true, What: "callouts",
+            SilenceFix: "pump.fun is refusing the alerts feed while trades still arrive. Look in C:\\apps\\logs\\ff-pump.err.log for 'alerts fetch failed': status=429 means too many requests (it lifted by itself after 24 h), status=403 means a changed header or rule"),
     };
 
     private static readonly TimeSpan Every = TimeSpan.FromSeconds(30);
@@ -103,6 +112,17 @@ public class SourceWatchService : BackgroundService
         SourceVerdict V(string state, string? kind = null, string? problem = null, string? fix = null, DateTime? since = null) =>
             new(s.Name, s.Label, state, kind, problem, fix, since, lastEvent, lastBeat, loginExpires, loginCookie, estimated, cookies);
 
+        if (s.SilenceOnly)
+        {
+            // Only while the sidecar itself is fine: a stopped or logged-out sidecar is the main source's alarm, not a second one.
+            var alive = lastBeat is DateTime b && now - b <= TimeSpan.FromMinutes(3) &&
+                        !(report != null && now - report.At < TimeSpan.FromMinutes(3) && report.State is "logged_out" or "no_connection");
+            var from = lastEvent is DateTime le0 && le0 > backendStartedAt ? le0 : backendStartedAt;
+            return alive && now - from > s.Silence
+                ? V("down", "silent", $"no {s.Site} {s.What} for {Left(now - from)} (normally never more than {s.Silence.TotalMinutes:0} min)", s.SilenceFix, from)
+                : V("ok");
+        }
+
         if (lastBeat == null)
             return now - backendStartedAt < TimeSpan.FromMinutes(3)
                 ? V("idle")
@@ -141,6 +161,8 @@ public class SourceWatchService : BackgroundService
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var lastWs = await db.WsEvents.AsNoTracking().OrderByDescending(e => e.Id).Select(e => (DateTime?)e.ReceivedAt).FirstOrDefaultAsync(ct);
         var lastPump = await db.PumpEvents.AsNoTracking().OrderByDescending(e => e.Id).Select(e => (DateTime?)e.ReceivedAt).FirstOrDefaultAsync(ct);
+        var lastCallout = await db.PumpEvents.AsNoTracking().Where(e => e.Kind == "callout" || e.Kind == "repost" || e.Kind == "reply")
+            .OrderByDescending(e => e.Id).Select(e => (DateTime?)e.ReceivedAt).FirstOrDefaultAsync(ct);
         var now = DateTime.UtcNow;
         var watchingSince = _resumedAt > _monitor.StartedAt ? _resumedAt : _monitor.StartedAt;
         var list = new List<SourceVerdict>();
@@ -148,7 +170,7 @@ public class SourceWatchService : BackgroundService
         {
             var beat = _monitor.GetBeat(s.HeartbeatSource);
             var loginAt = ParseUtc(await _config.GetAsync("LoginSeenAt:" + s.Name));
-            list.Add(Judge(s, now, watchingSince, beat?.Last, _monitor.GetReport(s.HeartbeatSource), s.Name == "fomo" ? lastWs : lastPump, loginAt));
+            list.Add(Judge(s, now, watchingSince, beat?.Last, _monitor.GetReport(s.HeartbeatSource), s.Name switch { "fomo" => lastWs, "pumpcallouts" => lastCallout, _ => lastPump }, loginAt));
         }
         return list;
     }
