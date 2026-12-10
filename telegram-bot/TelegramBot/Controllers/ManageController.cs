@@ -155,17 +155,7 @@ public class ManageController : ControllerBase
                 AttachResult.Throttled => "throttled",
                 _ => "invalid",
             };
-
-            // An address opened at the full price before the code arrived: let it lapse so the new one carries the right amount.
-            if (attached == AttachResult.Attached)
-            {
-                var stale = await _dbContext.PendingPayments
-                    .Where(p => p.ChatId == user.ChatId && !p.IsConfirmed && p.ExpiresAt > DateTime.UtcNow && p.ReferralCode == null)
-                    .ToListAsync();
-                // a minute in the past, not "now": a timestamp equal to the clock tick can still compare as "open" in SQLite's text comparison
-                foreach (var p in stale) p.ExpiresAt = DateTime.UtcNow.AddMinutes(-1);
-                if (stale.Count > 0) await _dbContext.SaveChangesAsync();
-            }
+            // (AttachAsync lets a full-price address opened before the code lapse, so the quote below carries the code's price.)
         }
 
         var quote = await _subscriptions.GetOrCreateAsync(user.ChatId);

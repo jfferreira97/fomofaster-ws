@@ -71,6 +71,13 @@ public sealed class ReferralService
 
         user.ReferredByCode = rc.Code;
         user.ReferredAt = now;
+        // An address opened at the full price before the code arrived (bot /subscribe, then /ref, a code link or the site's code box):
+        // let it lapse so the next checkout opens one at the code's price. A minute in the past, not "now": a timestamp equal to the
+        // clock tick can still compare as "open" in SQLite's text comparison.
+        var stale = await _db.PendingPayments
+            .Where(p => p.ChatId == chatId && !p.IsConfirmed && p.ExpiresAt > now && p.ReferralCode == null)
+            .ToListAsync();
+        foreach (var p in stale) p.ExpiresAt = now.AddMinutes(-1);
         await _db.SaveChangesAsync();
         _logger.LogInformation("Referral: chat {ChatId} came in with code {Code}", chatId, rc.Code);
         return AttachResult.Attached;
