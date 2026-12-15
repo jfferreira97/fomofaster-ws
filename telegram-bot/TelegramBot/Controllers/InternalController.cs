@@ -46,6 +46,28 @@ public class InternalController : ControllerBase
         return Ok(new { serverTime = DateTime.UtcNow, alerts = rows });
     }
 
+    public record EntryPointIn(long T, double P, double? Mc);
+    public record EntryCaptureIn(string Mint, long CallMs, string? Key, long FirstTradeMs, EntryPointIn[] Trades);
+
+    // POST api/internal/entry-capture: the price path after one call, from pump-ws-sidecar's live trade capture (see EntryCapture).
+    [HttpPost("entry-capture")]
+    public async Task<IActionResult> EntryCapture([FromBody] EntryCaptureIn c)
+    {
+        if (!Local()) return NotFound();
+        if (string.IsNullOrWhiteSpace(c.Mint) || c.Mint.Length > 64 || c.Trades is not { Length: > 0 and <= 1000 } || c.CallMs <= 0) return BadRequest();
+        var key = c.Key is { Length: > 64 } ? c.Key[..64] : c.Key;
+        if (key != null && await _db.EntryCaptures.AnyAsync(x => x.Mint == c.Mint && x.CallMs == c.CallMs && x.Key == key)) return Ok(new { ok = true, dup = true });
+        var pts = c.Trades.Where(t => t.P > 0).OrderBy(t => t.T).Select(t => new object?[] { t.T, t.P, t.Mc }).ToList();
+        if (pts.Count == 0) return BadRequest();
+        _db.EntryCaptures.Add(new EntryCapture
+        {
+            Mint = c.Mint, NetworkId = 1399811149, CallMs = c.CallMs, Key = key, CapturedAt = DateTime.UtcNow,
+            PathJson = System.Text.Json.JsonSerializer.Serialize(new { first = c.FirstTradeMs, pts }),
+        });
+        await _db.SaveChangesAsync();
+        return Ok(new { ok = true });
+    }
+
     // ---------- X Major Interaction (xmajor-sidecar on this machine) ----------
 
     public record XMajorIn(string Key, DateTime At, string Who, int? WhoFollowers, string? Why, string How, string? Type, string? Act, string? Verb,

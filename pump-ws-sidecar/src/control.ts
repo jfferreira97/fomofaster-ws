@@ -83,7 +83,8 @@ export async function lookupOnPump(page: Page, q: string): Promise<LookupResult>
 const MIN_GAP_MS = 1_500;   // between two follows: one at a time, never a burst at the API (it is the same IP as the alerts poll)
 const LOOKUP_GAP_MS = 400;  // between two lookups (same IP as the alerts poll: gentle)
 
-export function startControlServer(port: number, getPage: () => Page | null, log: (m: string) => void): void {
+export function startControlServer(port: number, getPage: () => Page | null, log: (m: string) => void,
+  watch?: (mint: string, callMs: number, key: string) => boolean): void {
   let queue: Promise<unknown> = Promise.resolve();
   let lastAt = 0;
   const follow = (input: string, undo = false): Promise<FollowResult> => {
@@ -133,6 +134,20 @@ export function startControlServer(port: number, getPage: () => Page | null, log
       const q = (new URL(req.url, 'http://localhost').searchParams.get('q') || '').trim().replace(/^@/, '');
       if (!/^[A-Za-z0-9_.-]{1,64}$/.test(q)) return send(400, { ok: false, code: 'invalid', users: [] });
       void lookup(q).then((r) => send(200, r));
+      return;
+    }
+    // POST /watch {mint, callMs, key}: record the coin's live trades for 10 minutes after the call (tradeWatch.ts). Answers at once.
+    if (req.method === 'POST' && req.url === '/watch') {
+      let body = '';
+      req.on('data', (c: Buffer) => { body += c; if (body.length > 4_096) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const j = JSON.parse(body) as { mint?: unknown; callMs?: unknown; key?: unknown };
+          const ok = !!watch && typeof j.mint === 'string' && typeof j.callMs === 'number' && typeof j.key === 'string' && j.key.length <= 64
+            && watch(j.mint, j.callMs, j.key);
+          send(ok ? 200 : 400, { ok });
+        } catch { send(400, { ok: false }); }
+      });
       return;
     }
     if (req.method !== 'POST' || (req.url !== '/follow' && req.url !== '/unfollow')) return send(404, { ok: false, code: 'not_found_route' });

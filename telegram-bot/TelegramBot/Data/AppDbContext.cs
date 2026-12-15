@@ -30,6 +30,7 @@ public class AppDbContext : DbContext
     public DbSet<LockEvent> LockEvents { get; set; }
     public DbSet<XMajorAlert> XMajorAlerts { get; set; }
     public DbSet<XMajorDismissal> XMajorDismissals { get; set; }
+    public DbSet<EntryCapture> EntryCaptures { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -54,6 +55,14 @@ public class AppDbContext : DbContext
             entity.HasIndex(e => e.At);
             entity.Property(e => e.Key).IsRequired().HasMaxLength(32);
             entity.Property(e => e.Who).IsRequired().HasMaxLength(20);
+        });
+
+        modelBuilder.Entity<EntryCapture>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.Mint, e.CallMs });
+            entity.Property(e => e.Mint).IsRequired().HasMaxLength(64);
+            entity.Property(e => e.Key).HasMaxLength(64);
         });
 
         modelBuilder.Entity<XMajorDismissal>(entity =>
@@ -110,6 +119,7 @@ public class AppDbContext : DbContext
             entity.Property(e => e.Ticker).HasMaxLength(50);
             entity.Property(e => e.Status).IsRequired().HasMaxLength(10);
             entity.Property(e => e.Source).HasMaxLength(10);
+            entity.Property(e => e.EntryMode).HasMaxLength(4);
 
             entity.HasOne<Trader>()
                 .WithMany()
