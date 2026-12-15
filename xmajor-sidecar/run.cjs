@@ -1,0 +1,645 @@
+// VIP interactions with EXISTING projects. Source: Axiom social tracker (tab in the CDP 9334 Chrome).
+// Signal = a watched account points at a project that already trades: its CA, its X account (reply / quote /
+// RT / mention / follow), or its website. Coins minted off the post don't count (age gate).
+// Writes data/vipwatch/{tweets,events,signals}.jsonl. Read-only: never trades, never posts.
+const { chromium } = require('playwright');
+const fs = require('fs');
+const path = require('path');
+const R = require('./resolve.cjs');
+
+const DIR = path.join(__dirname, 'data');
+fs.mkdirSync(DIR, { recursive: true });
+const append = (f, o) => fs.appendFileSync(path.join(DIR, f), JSON.stringify(o) + '\n');
+const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+const idMs = (id) => { try { return Number((BigInt(id) >> 22n) + 1288834974657n); } catch { return null; } };
+
+// bots that post CAs of whatever already moves (scanners) or of what they launch (bankrbot): never alert on them.
+// Auto-detected hourly from the last 24h: >=15 posts with a CA and >=70% of all posts carrying one. Kept in scanners.json
+// (rotate.cjs drops them from the Axiom list first and never adds them back).
+const SCANNERS = new Set(['arctokenscan', 'chainphantomhq', 'pumpscout555', 'peepradars', 'bankrbot']);
+const SCAN_F = path.join(path.join(__dirname, 'data'), 'scanners.json');
+try { for (const h of JSON.parse(fs.readFileSync(SCAN_F, 'utf8'))) SCANNERS.add(h); } catch {}
+function detectScanners() {
+  const by = {}; const now = Date.now();
+  try {
+    for (const l of fs.readFileSync(path.join(__dirname, 'data', 'tweets.jsonl'), 'utf8').split(/\r?\n/)) {
+      if (!l) continue; let t; try { t = JSON.parse(l); } catch { continue; }
+      if (now - t.arrivedMs > 86400e3) continue;
+      const b = by[t.handle] = by[t.handle] || { n: 0, ca: 0 }; b.n++;
+      if (/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b|\b0x[a-fA-F0-9]{40}\b/.test(t.text || '')) b.ca++;
+    }
+  } catch {}
+  for (const [h, b] of Object.entries(by)) if (b.ca >= 15 && b.ca / b.n >= 0.7 && !SCANNERS.has(h)) { SCANNERS.add(h); log('scanner detected @' + h, b.ca + '/' + b.n); }
+  fs.writeFileSync(SCAN_F, JSON.stringify([...SCANNERS]));
+}
+// a CA the VIP writes himself counts even if the coin is new (that IS the call); links to a project need it to be real
+const gate = (how, s) => /ca/.test(how) ? s.liq >= 1000 : s.liq >= 3000 && (s.ageMin === null || s.ageMin >= 30);
+const snap = (p) => ({ mc: Math.round(p.marketCap || p.fdv || 0), liq: Math.round(p.liquidity?.usd || 0), vol1h: Math.round(p.volume?.h1 || 0), ageMin: p.pairCreatedAt ? Math.round((Date.now() - p.pairCreatedAt) / 60e3) : null });
+
+let idx = R.loadIndex();
+setInterval(() => { idx = R.loadIndex(); }, 10 * 60e3);
+
+// ---------- what reaches a human ----------
+// only big accounts (>=50k followers, or proven in our data with >=10k), no RTs, no majors (>$20M or no mc),
+// one alert per token per 6h. Everything else stays in signals.jsonl for later study.
+const FOL_F = path.join(DIR, 'followers.json');
+const followers = (() => { try { return JSON.parse(fs.readFileSync(FOL_F, 'utf8')); } catch { return {}; } })();
+const proven = new Set(JSON.parse(fs.readFileSync(path.join(DIR, 'vip-watchlist.json'), 'utf8')).filter(a => (a.tokens || a.ourTokens || 0) >= 3).map(a => a.handle.toLowerCase()));
+// X profile via Axiom's own preview endpoint, fetched inside the vipwatch tab (fxtwitter 404s most handles now)
+let axPage = null;
+const pages = {}; // Axiom tab per account port, for social-tracker calls (untrack)
+// health counters for the 30-min self check (no Claude, no cost): it only writes to the owner when something is broken
+const health = { profOk: 0, profFail: 0, tweets: 0, dexFail: 0, dexOk: 0 };
+const profCache = new Map();
+async function xProfile(h, bg = false) {
+  h = String(h).replace(/^@/, '').toLowerCase();
+  const hit = profCache.get(h); if (hit && Date.now() - hit.at < 6 * 3600e3) return hit.u;
+  let u = null;
+  try {
+    u = await axPage.evaluate(async (h) => { const r = await fetch('https://api.axiom.trade/wo/twitter-user-info-v2?twitterHandle=' + encodeURIComponent(h) + '&v=2', { credentials: 'include', signal: AbortSignal.timeout(6000) }); return r.ok ? r.json() : null; }, h);
+  } catch {}
+  if (!u || !u.userName) { try { const f = (await (await fetch('https://api.fxtwitter.com/' + h, { headers: { 'user-agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(5000) })).json()).user; if (f) u = { userName: f.screen_name, followers: f.followers, description: [f.description, f.website?.url].join(' ') }; } catch {} }
+  if (u && u.userName) { profCache.set(h, { at: Date.now(), u }); if (!bg) health.profOk++; return u; }
+  if (!bg) { health.profFail++; log('profile lookup failed @' + h); }
+  return null;
+}
+R.setProfileFn(xProfile);
+// live DexScreener search costs rate budget: only for accounts that could alert (same bar as alertWorthy)
+let supCache = { at: 0, m: {} };
+// Major-account bar (30k followers alone
+// lets in paid callers and projects' own accounts). Reach that the trenches actually watch:
+//   the must-watch list; an account whose posts moved existing tokens at least twice (movers*.json);
+//   30k+ followers AND 1000+ Axiom traders tracking it; 100k+ followers AND 400+ trackers; or 500k+ followers.
+// On the 38 alerts of 2026-12-14/15 this keeps toly, solana, jessepollak, degeneratenews, whaleinsider and drops every
+// account the owner untracked by hand.
+function vipWhy(h, f = followers[h] || 0) {
+  if (Date.now() - supCache.at > 600e3) { try { supCache = { at: Date.now(), m: JSON.parse(fs.readFileSync(path.join(DIR, 'axiom-support.json'), 'utf8')) }; } catch { supCache.at = Date.now(); } }
+  const tr = supCache.m[h] || 0;
+  let must = [], movers = {};
+  try { must = JSON.parse(fs.readFileSync(path.join(DIR, 'must-watch.json'), 'utf8')).map(x => x.toLowerCase()); } catch {}
+  try { movers = JSON.parse(fs.readFileSync(path.join(DIR, 'movers.json'), 'utf8')); } catch {}
+  try { movers = { ...JSON.parse(fs.readFileSync(path.join(DIR, 'movers-live.json'), 'utf8')), ...movers }; } catch {}
+  if (must.includes(h)) return 'must-watch';
+  if (movers[h] && movers[h].events >= 2) return 'moved ' + movers[h].events + ' tokens before';
+  if (f >= 500000) return 'mega account';
+  if (f >= 100000 && tr >= 400) return 'big, tracked by ' + tr + ' Axiom traders';
+  if (f >= 30000 && tr >= 1000) return 'tracked by ' + tr + ' Axiom traders';
+  return null;
+}
+const relevant = (h) => !!vipWhy(h);
+// The account IS the project, or works on it: a project account linking its own site, a builder ("building @x")
+// reposting @x, a launchpad answering a coin it launched.
+const an = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+async function selfLinked(s) {
+  const p = await xProfile(s.who); if (!p) return null;
+  const bio = String((p.description || '') + ' ' + (p.bioDescription || '')).toLowerCase();
+  const t = String(s.target || '').replace(/^@/, '').toLowerCase();
+  const isSite = s.how === 'website';
+  const tHandle = !isSite && /^\w{1,15}$/.test(t) ? t : '';
+  const sym = an(s.symbol), name = an(s.name), me = an(s.who), myName = an(p.name);
+  const word = (x) => new RegExp('(^|[^a-z0-9_])' + x + '($|[^a-z0-9_])');
+  if (tHandle && word('@' + tHandle).test(bio)) return 'its bio names @' + tHandle;
+  if (s.address && bio.includes(s.address.toLowerCase())) return 'its bio has the CA';
+  if (sym.length >= 3 && word('\\$' + sym).test(bio)) return 'its bio shows $' + s.symbol;
+  const dom = isSite ? an(t.split('.').slice(0, -1).join('')) : '';
+  // a site under the VIP's own project domain: an account whose bio says it builds a project, linking that project's own subdomain
+  if (isSite) {
+    const labels = t.replace(/^https?:\/\//, '').split('/')[0].split('.').slice(0, -1).map(an).filter(l => l.length >= 4);
+    const bioTags = (bio.match(/@\w{1,15}/g) || []).map(an).concat((bio.match(/[a-z0-9-]+\.[a-z]{2,}/g) || []).map(d => an(d.split('.')[0])));
+    const hit = labels.find(l => bioTags.includes(l));
+    if (hit) return 'the site is under its own project (' + hit + ')';
+  }
+  const own = [name.length >= 4 && name, sym.length >= 4 && sym, dom.length >= 4 && dom].filter(Boolean);
+  if (own.some(k => me.includes(k) || (myName.length >= 4 && (myName.includes(k) || k.includes(myName))))) return "it is the project's own account";
+  // the project's account names the VIP in its bio (team, founder, launchpad)
+  // only as its maker ("by @x", "founder @x", "team @x"), not as the chain it runs on ("… on @solana")
+  if (tHandle) {
+    const q = await xProfile(tHandle);
+    const qb = q ? String((q.description || '') + ' ' + (q.bioDescription || '')).toLowerCase() : '';
+    const maker = new RegExp('(by|founder|founded|creator|created|ceo|cto|dev|developer|team|built|made|from|backed|incubated|part of|a)\\W{1,4}@' + s.who + '($|[^a-z0-9_])');
+    if (maker.test(qb)) return '@' + tHandle + "'s bio says it is made by @" + s.who;
+    // a coin that only borrows a big real account (a VIP follows a big AI lab's account, a coin lists that same account): the
+    // VIP's move is about that account, not about the coin
+    const qn = an(tHandle) + ' ' + an(q && q.name);
+    const ties = [name.length >= 3 && name, sym.length >= 3 && sym].filter(Boolean).some(k => qn.includes(k));
+    if (q && q.followers >= 200000 && !ties) return 'the coin only borrows @' + tHandle + ' (' + Math.round(q.followers / 1000) + 'k followers)';
+  }
+  return null;
+}
+// fill the follower counts of every watched account in the background (one Axiom profile lookup every 3 s)
+setInterval(async () => {
+  if (!axPage) return;
+  let subs = [];
+  for (const f of ['axiom-subs.json', 'axiom-subs-9335.json']) { try { subs = subs.concat(JSON.parse(fs.readFileSync(path.join(DIR, f), 'utf8'))); } catch {} }
+  const h = subs.find(x => followers[x] == null && !(Date.now() - (noProfile[x] || 0) < 7 * 86400e3));
+  if (!h) return;
+  const u = await xProfile(h, true);
+  if (u && u.followers != null) { followers[h] = u.followers; fs.writeFileSync(FOL_F, JSON.stringify(followers)); }
+  else { noProfile[h] = Date.now(); fs.writeFileSync(NOPROF_F, JSON.stringify(noProfile)); }
+}, 3000);
+// accounts Axiom cannot read (suspended / renamed: it answers 500): retried weekly, not after every restart, and kept
+// out of the health count, so they do not look like a lookup outage
+const NOPROF_F = path.join(DIR, 'no-profile.json');
+const noProfile = (() => { try { return JSON.parse(fs.readFileSync(NOPROF_F, 'utf8')); } catch { return {}; } })();
+async function followersOf(h) {
+  if (followers[h] != null) return followers[h];
+  const u = await xProfile(h); if (u && u.followers != null) { followers[h] = u.followers; fs.writeFileSync(FOL_F, JSON.stringify(followers)); }
+  return followers[h] ?? 0;
+}
+const lastAlert = {};
+// a dev / team / shiller talking about their own project is not a VIP interaction:
+// devs.json (owner-fed: {handle: [token addresses] or ["*"]}) and, automatically, an account that already
+// referenced the same project ($SYMBOL, its @, its site or CA) in 2+ earlier posts of the last 14 days
+const recent = new Map(); // handle -> [{id, ms, blob}]
+function remember(t) {
+  const blob = [t.text, ...(t.urls || []), t.subText, ...(t.subUrls || []), ...(t.mentions || []).map(m => '@' + m)].join(' ').toLowerCase();
+  const l = recent.get(t.handle) || []; l.push({ id: t.id, ms: t.arrivedMs || t.ms, blob }); recent.set(t.handle, l.filter(x => Date.now() - x.ms < 14 * 86400e3).slice(-400));
+}
+try { for (const line of fs.readFileSync(path.join(DIR, 'tweets.jsonl'), 'utf8').split(/\r?\n/)) if (line) { try { remember(JSON.parse(line)); } catch {} } } catch {}
+function affiliated(s) {
+  let devs = {}; try { devs = JSON.parse(fs.readFileSync(path.join(DIR, 'devs.json'), 'utf8')); } catch {}
+  const d = devs[s.who]; if (d && (d.includes('*') || d.map(R.norm).includes(s.address))) return 'dev list';
+  const keys = [s.address.toLowerCase(), '$' + String(s.symbol).toLowerCase(), s.target && String(s.target).toLowerCase()].filter(k => k && k.length > 3);
+  const n = (recent.get(s.who) || []).filter(x => x.id !== s.tweetId && keys.some(k => x.blob.includes(k))).length;
+  return n >= 2 ? n + ' earlier posts on it' : null;
+}
+async function alertWorthy(s) {
+  if (untracked().includes(s.who)) return false;
+  // per-account rules (vip-rules.json): coins an account pushes all day are its noise (its own daily coin
+  // and its clones, matched by symbol); everything else from that account still alerts
+  let rules = {}; try { rules = JSON.parse(fs.readFileSync(path.join(DIR, 'vip-rules.json'), 'utf8')); } catch {}
+  const rule = rules[s.who];
+  if (rule && (rule.ignoreSymbols || []).some(x => String(s.symbol || '').toLowerCase().includes(x.toLowerCase()))) { s.affiliated = 'its daily coin (' + s.symbol + ')'; return false; }
+  // reposts count too (owner 2026-12-15): a VIP reposting a project post is an interaction
+  const aff = affiliated(s); if (aff) { s.affiliated = aff; return false; }
+  if (!(s.start.mc > 0) || s.start.mc > 20e6) return false;
+  // following an old, established project's account is not news (a 2-year-old, ~$10M project followed, 2026-12-15)
+  if (s.how === 'follow' && s.start.ageMin > 180 * 1440 && s.start.mc > 3e6) { s.affiliated = 'established project (' + Math.round(s.start.ageMin / 1440) + ' days old)'; return false; }
+  const f = await followersOf(s.who);
+  s.followers = f;
+  // trench relevance = how many Axiom traders track the account; followers alone only count for mega accounts
+  let sup = {}; try { sup = JSON.parse(fs.readFileSync(path.join(DIR, 'axiom-support.json'), 'utf8')); } catch {}
+  s.axiomTrackers = sup[s.who] ?? null;
+  // VIP bar: see vipWhy
+  let movers = {};
+  try { movers = JSON.parse(fs.readFileSync(path.join(DIR, 'movers.json'), 'utf8')); } catch {}
+  try { movers = { ...JSON.parse(fs.readFileSync(path.join(DIR, 'movers-live.json'), 'utf8')), ...movers }; } catch {}
+  s.mover = movers[s.who] || null;
+  s.vip = vipWhy(s.who, f);
+  if (!s.vip) return false;
+  // after the bar, so only VIPs cost a profile lookup
+  const self = await selfLinked(s).catch(() => null); if (self) { s.affiliated = self; return false; }
+  if (s.start.liq < 8000) return false;
+  // one alert per VIP + target: the same project on two chains (bubblemaps $BMT bsc + solana, 2026-12-15) is one event
+  const tk = s.target ? s.who + '|' + String(s.target).toLowerCase() : null;
+  if (tk && lastAlert[tk] && s.at - lastAlert[tk] < 6 * 3600e3) return false;
+  if (tk) lastAlert[tk] = s.at;
+  // a SECOND distinct VIP on the same project within 48 h is the strongest signal there is (owner 2026-12-15): it
+  // alerts even inside the 6 h cooldown, marked as such; the same VIP again stays quiet
+  const hits = (vipHits[s.address] ||= []).filter(x => s.at - x.at < 48 * 3600e3);
+  const others = [...new Set(hits.filter(x => x.who !== s.who).map(x => x.who))];
+  const repeat = hits.some(x => x.who === s.who);
+  hits.push({ who: s.who, at: s.at }); vipHits[s.address] = hits; saveVipHits();
+  if (others.length && !repeat) { s.confluence = others; lastAlert[s.address] = s.at; return true; }
+  if (lastAlert[s.address] && s.at - lastAlert[s.address] < 6 * 3600e3) return false;
+  lastAlert[s.address] = s.at;
+  return true;
+}
+// every VIP (past the bar and the self filter) that touched a project, kept across restarts for the confluence check
+const VIPHITS_F = path.join(DIR, 'vip-hits.json');
+const vipHits = (() => { try { return JSON.parse(fs.readFileSync(VIPHITS_F, 'utf8')); } catch { return {}; } })();
+function saveVipHits() {
+  for (const [a, l] of Object.entries(vipHits)) if (!l.length || Date.now() - l[l.length - 1].at > 7 * 86400e3) delete vipHits[a];
+  fs.writeFileSync(VIPHITS_F, JSON.stringify(vipHits));
+}
+// every alert sent, for the review
+const SENT_F = path.join(DIR, 'alerts-sent.jsonl');
+const fmtK = (n) => n >= 1e6 ? '$' + (n / 1e6).toFixed(2) + 'M' : '$' + Math.round(n / 1e3) + 'k';
+const esc = (s) => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const VERB = { follow: 'followed', reply: 'replied to', quote: 'quoted', mention: 'mentioned', link: 'linked', website: 'linked the site of', 'ca-in-post': 'posted the CA of', 'reply-ca': 'replied with the CA of', 'quote-ca': 'quoted a post with the CA of', retweet: 'reposted', 'retweet-ca': 'reposted a post with the CA of' };
+// explicit links: the VIP's own post (reply / quote / repost), the post it answers or quotes, the followed or tagged account, the site
+const KIND = { REPLY: 'reply', QUOTE: 'quote', RETWEET: 'repost' };
+// what kind of interaction, as an icon + word at the top of the alert (owner 2026-12-15): the post type wins over how it links
+const ACT = (s) => s.how === 'follow' ? '➕ follow' : ({ RETWEET: '🔁 repost', REPLY: '💬 reply', QUOTE: '🗨️ quote' })[s.type] || '📝 post';
+function links(s) {
+  const L = [];
+  if (s.tweetId) L.push(`<a href="https://x.com/${s.who}/status/${s.tweetId}">${KIND[s.type] || 'post'}</a>`);
+  if (s.subId && s.subHandle) L.push(`<a href="https://x.com/${s.subHandle}/status/${s.subId}">original</a>`);
+  if (s.how === 'follow') L.push(`<a href="https://x.com/${s.who}/following">following list</a>`);
+  if (s.target && String(s.target).startsWith('@')) L.push(`<a href="https://x.com/${String(s.target).slice(1)}">${esc(s.target)}</a>`);
+  else if (s.target && s.how === 'website') L.push(`<a href="https://${esc(String(s.target).replace(/^https?:\/\//, ''))}">site</a>`);
+  L.push(`<a href="https://dexscreener.com/${s.chain}/${s.address}">chart</a>`);
+  return L;
+}
+// ---------- the admin removes an account from Telegram ----------
+// The admin bot only sends (nothing else polls it), so vipwatch long-polls its updates: the "🗑 Untrack" button under an
+// alert, or a reply "untrack" / "tira" / "remove" to an alert, takes that account off both Axiom lists for good.
+const UNTRACKED = path.join(DIR, 'untracked.json');
+const untracked = () => { try { return JSON.parse(fs.readFileSync(UNTRACKED, 'utf8')); } catch { return []; } };
+async function untrack(h) {
+  h = h.toLowerCase().replace(/^@/, '');
+  const done = []; let failed = false;
+  for (const [port, pg] of Object.entries(pages)) {
+    try {
+      const r = await Promise.race([new Promise((_, no) => setTimeout(() => no(new Error('axiom timeout')), 15000)), pg.evaluate(async (h) => { const r = await fetch('https://api.axiom.trade/social-tracker/remove', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ platform: 'twitter', handle: h }) }); return r.status; }, h)]);
+      if (r === 200) done.push(port); else log('untrack', h, port, 'status ' + r);
+    } catch (e) { failed = true; log('untrack', h, port, e.message); }
+  }
+  // Axiom unreachable (network / DNS down): retry from the queue on a later loop; the alerts stop now anyway (untracked.json)
+  if (failed) { const Q = path.join(DIR, 'untrack-queue.json'); let q = []; try { q = JSON.parse(fs.readFileSync(Q, 'utf8')); } catch {} if (!q.includes(h)) fs.writeFileSync(Q, JSON.stringify([...q, h])); }
+  for (const fn of fs.readdirSync(DIR).filter(x => /^axiom-subs(-\d+)?\.json$/.test(x))) {
+    try { const l = JSON.parse(fs.readFileSync(path.join(DIR, fn), 'utf8')); if (l.includes(h)) fs.writeFileSync(path.join(DIR, fn), JSON.stringify(l.filter(x => x !== h))); } catch {}
+  }
+  const u = untracked(); if (!u.includes(h)) { u.push(h); fs.writeFileSync(UNTRACKED, JSON.stringify(u)); }
+  // rotate.cjs never adds anything in rotation-skip.json back
+  const sk = path.join(DIR, 'rotation-skip.json'); try { const l = JSON.parse(fs.readFileSync(sk, 'utf8')); if (!l.includes(h)) { l.push(h); fs.writeFileSync(sk, JSON.stringify(l)); } } catch {}
+  log('UNTRACK @' + h, 'removed on', done.join(',') || 'no account (already gone?)');
+  fs.appendFileSync(path.join(DIR, 'untracked.jsonl'), JSON.stringify({ at: new Date().toISOString(), handle: h, by: 'owner (telegram)', removedOn: done }) + '\n');
+  return done;
+}
+async function tgCommands() {
+  const T = process.env.ADMIN_BOT_TOKEN, CHAT = String(process.env.ALERT_CHAT_ID || '');
+  if (!T || !CHAT) return;
+  const call = (m, b) => fetch(`https://api.telegram.org/bot${T}/${m}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b), signal: AbortSignal.timeout(40000) }).then(r => r.json());
+  let off = 0;
+  for (;;) {
+    // untracks queued from outside (a button click lost while the network was down): data/vipwatch/untrack-queue.json = ["handle", ...]
+    const Q = path.join(DIR, 'untrack-queue.json');
+    if (fs.existsSync(Q) && Object.keys(pages).length) { try { const q = JSON.parse(fs.readFileSync(Q, 'utf8')); fs.unlinkSync(Q); for (const h of q) await untrack(String(h)); } catch (e) { log('untrack queue', e.message); } }
+    try {
+      const r = await call('getUpdates', { offset: off, timeout: 30, allowed_updates: ['callback_query', 'message'] });
+      for (const u of r.result || []) {
+        off = u.update_id + 1;
+        const cq = u.callback_query, m = u.message;
+        if (cq && String(cq.message?.chat?.id) === CHAT && /^untrack:\w{1,15}$/.test(cq.data || '')) {
+          const h = cq.data.slice(8);
+          log('tg button untrack @' + h);
+          await call('answerCallbackQuery', { callback_query_id: cq.id, text: 'untracking @' + h + '…' }).catch(() => {});
+          const done = await untrack(h);
+          await call('editMessageReplyMarkup', { chat_id: cq.message.chat.id, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [[{ text: '✅ @' + h + ' untracked' + (done.length ? '' : ' (was not on the list)'), callback_data: 'noop' }]] } });
+        } else if (cq) await call('answerCallbackQuery', { callback_query_id: cq.id });
+        else if (m && String(m.chat?.id) === CHAT && /^(untrack|tira|remove|apaga)\b/i.test(m.text || '')) {
+          const h = (m.text.match(/@(\w{1,15})/) || (m.reply_to_message?.text || '').match(/(?:VIP test|X Major Interaction)[^@]*@(\w{1,15})/) || [])[1];
+          if (!h) continue;
+          const done = await untrack(h);
+          await call('sendMessage', { chat_id: m.chat.id, reply_to_message_id: m.message_id, text: '✅ @' + h + ' untracked' + (done.length ? '' : ' (was not on the list)') });
+        }
+      }
+    } catch (e) { log('tg poll', e.message, e.cause?.code || e.cause?.message || ''); await new Promise(z => setTimeout(z, 5000)); }
+  }
+}
+
+// ---------- the FomoFaster backend: every alert (with a copy of its post) and how high the coin went, for the feed and the win posts ----------
+const X = require('./xcard.cjs');
+const BACKEND = process.env.BACKEND_URL || 'http://127.0.0.1:8000';
+async function toBackend(route, body) {
+  try {
+    const r = await fetch(BACKEND + '/api/internal/xmajor/' + route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000) });
+    if (!r.ok) log('backend', route, r.status);
+  } catch (e) { log('backend', route, e.message); }
+}
+async function publishAlert(s) {
+  s.id = s.id || Date.now().toString(36);
+  // the post; a repost's own id is often not served to a guest, so then the original (subId), then the account it touched
+  let card = s.tweetId ? await X.tweetCard(s.tweetId) : null;
+  if (!card && s.subId) card = await X.tweetCard(s.subId);
+  if (!card && s.target && String(s.target).startsWith('@')) card = await X.profileCard(s.target);
+  await toBackend('alert', {
+    key: s.id, at: new Date(s.at).toISOString(), who: s.who, whoFollowers: s.followers ?? null, why: s.vip ? String(s.vip).replace(/\s*Axiom\b/g, '') : null, how: s.how, type: s.type || null, act: ACT(s),
+    verb: VERB[s.how] || s.how, target: s.target || null, chain: s.chain, address: s.address, symbol: s.symbol, name: s.name || null, mc: s.start.mc, liq: s.start.liq,
+    link: s.evidence?.length ? String(s.evidence[0]).replace(/^🔎 LINK: /, '') : (s.why || null), text: s.text || null,
+    tweetId: s.tweetId || null, subHandle: s.subHandle || null, subId: s.subId || null, confluence: s.confluence || null, card,
+  });
+}
+
+async function notifyOwner(s) {
+  if (!process.env.ADMIN_BOT_TOKEN || !process.env.ALERT_CHAT_ID) return;
+  // Telegram turns bare @name into a TELEGRAM user link and $SYM into its own search: wrap every one in an explicit link
+  const chart = `https://dexscreener.com/${s.chain}/${s.address}`;
+  const xl = (t) => esc(t).replace(/(^|[^\w/])@(\w{1,15})/g, (m, pre, h) => `${pre}<a href="https://x.com/${h}">@${h}</a>`)
+    .replace(/(^|[^\w])\$([A-Za-z][\w]{0,14})/g, (m, pre, sym) => sym.toLowerCase() === String(s.symbol).toLowerCase() ? `${pre}<a href="${chart}">$${sym}</a>` : `${pre}${sym.toUpperCase()}`);
+  const fol = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n || 0);
+  s.id = s.id || Date.now().toString(36);
+  // decluttered 2026-12-15 (owner): header, market, CA, the one line saying how the post points at the coin, the post, one line of links
+  const why = s.vip && s.vip !== 'mega account' ? ' · ' + esc(s.vip) : '';
+  const html = (s.confluence ? `🔥 <b>2nd major account on this project</b> (after ${s.confluence.map(h => xl('@' + h)).join(', ')})\n` : '') + `👁 <b>X Major Interaction</b> · ${ACT(s)}\n${xl('@' + s.who)} (${fol(s.followers)}${why}) ${VERB[s.how] || s.how} ${s.target ? xl(s.target) + ' → ' : ''}<b><a href="${chart}">$${esc(s.symbol)}</a></b> (${s.chain})\n` +
+    `mc ${fmtK(s.start.mc)} · liq ${fmtK(s.start.liq)}\n<code>${s.address}</code>\n\n` + (s.evidence?.length ? xl(String(s.evidence[0]).replace(/^🔎 LINK: /, '🔎 ')) : '🔎 ' + xl(s.why || '')) + (s.text ? `\n<i>“${xl(s.text.slice(0, 160))}”</i>` : '') + '\n\n' + links(s).join(' · ');
+  for (let i = 0; i < 3; i++) {
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${process.env.ADMIN_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: process.env.ALERT_CHAT_ID, text: html, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: { inline_keyboard: [[{ text: '🗑 Untrack @' + s.who, callback_data: 'untrack:' + s.who }]] } }), signal: AbortSignal.timeout(10000) });
+      if (r.ok) { try { s.tgMsgId = (await r.json()).result?.message_id ?? null; } catch {} fs.appendFileSync(SENT_F, JSON.stringify({ id: s.id, tgMsgId: s.tgMsgId ?? null, at: new Date().toISOString(), who: s.who, how: s.how, target: s.target || null, symbol: s.symbol, address: s.address, chain: s.chain, vip: s.vip || null, confluence: s.confluence || null, trackers: s.axiomTrackers ?? null }) + '\n'); return; }
+    } catch {}
+    await new Promise(r => setTimeout(r, 2000));
+  }
+}
+
+// Is this @ / site really the project's? Any coin can put x.com/claudeai or cointelegraph.com in its metadata.
+// Accept when the name matches (moltbunker.com <-> MOLT BUNKER, @skynetonsol <-> $SKYNET), or when the X profile
+// points back at the token (its CA or the token's own site in the bio / link). Returns the reason or null.
+const alnum = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const ownCache = new Map();
+const STOP = new Set(['coin', 'token', 'labs', 'finance', 'protocol', 'network', 'official', 'wrapped', 'corporation', 'company', 'meme', 'solana', 'inu']);
+function nameMatches(label, p) {
+  const sym = alnum(p.baseToken.symbol), name = alnum(p.baseToken.name), lab = alnum(label);
+  const words = String(p.baseToken.name || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 4 && !STOP.has(w));
+  return lab.length >= 4 && ((sym.length >= 3 && lab.includes(sym) && lab !== sym) || (name.length >= 4 && (lab.includes(name) || name.includes(lab))) || words.some(w => lab.includes(w)));
+}
+async function owns(c, p) {
+  const t = String(c.target || '').replace(/^@/, '').toLowerCase();
+  if (!t) return null;
+  const key = t + '|' + c.address;
+  if (ownCache.has(key)) return ownCache.get(key);
+  const label = c.how === 'website' ? t.split('.').slice(0, -1).join('') : t;
+  const nameMatch = nameMatches(label, p);
+  let res = null;
+  if (c.how === 'website') {
+    res = nameMatch ? `$${p.baseToken.symbol}'s site is ${c.target} (name match)` : null;
+  } else {
+    // read the X profile: a CA in the bio settles it; a big account (celebrity, brand) needs exactly that,
+    // since coins copy famous names (Lil Pump, Tesla, Claude)
+    const u = await xProfile(t);
+    if (!u) { ownCache.delete(key); return null; } // profile unknown: fail closed, retry next time
+    const bio = [u.description, u.bioDescription].join(' ').toLowerCase();
+    if (bio.includes(c.address.toLowerCase())) res = `${c.target}'s bio has the CA`;
+    else if (nameMatch && (u.followers ?? 0) < 300000) res = `$${p.baseToken.symbol}'s X account is ${c.target} (name match, ${(u.followers || 0) >= 1000 ? Math.round(u.followers / 1e3) + 'k' : (u.followers || 0)} followers)`;
+  }
+  ownCache.set(key, res);
+  return res;
+}
+
+// Binary evidence for the alert: WHERE the link came from (one line), then each check with ✅ / ❌.
+// Token facts come from its pump.fun / DexScreener metadata (p.info), account facts from the X profile.
+const hostIs = (a, b) => { const h = (u) => { try { return new URL(/^https?:/i.test(u) ? u : 'https://' + u).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; } }; return !!a && !!b && h(a) === h(b); };
+async function evidence(c, p, src) {
+  const S = '$' + p.baseToken.symbol;
+  const acct = c.target && String(c.target).startsWith('@') ? String(c.target).slice(1).toLowerCase() : null;
+  const tokX = (p.info?.socials || []).filter(x => /twitter|x/.test(x.type || '') || /(x|twitter)\.com\//i.test(x.url || '')).map(x => String(x.url || '').replace(/^https?:\/\/(www\.)?(x|twitter)\.com\//i, '').split(/[/?]/)[0].toLowerCase()).filter(Boolean);
+  const tokSites = (p.info?.websites || []).map(w => w.url).filter(Boolean);
+  const via = {
+    'token-x': `${S} lists @${acct} as its X (pump.fun / DexScreener metadata)`,
+    'bio-ca': `@${acct}'s bio has ${S}'s CA`,
+    'profile-link-ca': `@${acct}'s profile link has ${S}'s CA`,
+    'pinned-ca': `@${acct}'s pinned post has ${S}'s CA`,
+    'timeline-ca': `@${acct}'s recent posts share ${S}'s CA`,
+    'profile-site': `@${acct}'s profile link (${c.site || ''}) is ${S}'s website`,
+    'post-ca': `@${src.handle}'s post contains the CA`,
+    'sub-ca': `the post by ${c.target || '?'} that @${src.handle} replied to / quoted contains the CA`,
+    'post-site': `@${src.handle}'s post links ${c.site || c.target}, which is ${S}'s website`,
+    'search-x': `found live: ${S} lists @${acct} as its X (DexScreener search)`,
+    'search-site': `found live: ${S}'s website is ${c.site || c.target} (DexScreener search)`,
+  }[c.src] || c.src || c.how;
+  const L = [`🔎 LINK: ${via}`];
+  const yn = (ok, t) => L.push(`${ok ? '✅' : '❌'} ${t}`);
+  const bare = (w) => w.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
+  if (acct) {
+    const u = await xProfile(acct) || {};
+    const bio = [u.description, u.bioDescription, c.profileBio, c.profileUrl].join(' ').toLowerCase();
+    const fol = u.followers ?? c.profileFollowers;
+    yn(tokX.includes(acct), `X in ${S}'s metadata: ${tokX.length ? tokX.map(h => '@' + h).join(', ') : 'none'}`);
+    yn(bio.includes(c.address.toLowerCase()), `CA in @${acct}'s bio / profile link`);
+    if (tokSites.length) yn(!!c.profileUrl && tokSites.some(w => hostIs(w, c.profileUrl)), `${S}'s website (${tokSites.map(bare).join(', ')}) = @${acct}'s profile link${c.profileUrl ? ' (' + bare(c.profileUrl) + ')' : ''}`);
+    yn(nameMatches(acct, p), `@${acct} name matches ${S} / "${p.baseToken.name}"`);
+    L.push(`👥 @${acct} has ${fol == null ? '?' : Number(fol).toLocaleString('en-US')} followers`);
+  } else if (c.how === 'website') {
+    yn(tokSites.some(w => hostIs(w, 'https://' + c.target)), `website in ${S}'s metadata: ${tokSites.map(bare).join(', ') || 'none'}`);
+    yn(nameMatches(String(c.target).split('.').slice(0, -1).join(''), p), `site name matches ${S} / "${p.baseToken.name}"`);
+  }
+  return L;
+}
+
+const signals = new Map();
+async function emit(src, cands) {
+  const alerted = new Set(); // one alert per project: the same coin on two chains (BMT on solana + bsc) was two alerts
+  for (const c of cands) {
+    const key = src.handle + '|' + R.norm(c.address);
+    if (signals.has(key)) continue;
+    let p = null;
+    try { p = (await R.dexTokens(c.chain, [c.address]))[R.norm(c.address)]; health.dexOk++; } catch { health.dexFail++; }
+    if (!p) continue;
+    const s = snap(p);
+    if (!gate(c.how, s)) { log('skip', c.how, '@' + src.handle, c.symbol, 'liq', s.liq, 'age', s.ageMin); continue; }
+    const why = /ca/.test(c.how) ? 'CA written in the post' : await owns(c, p);
+    if (!why) { log('skip not-owned', c.how, '@' + src.handle, c.target, '$' + p.baseToken.symbol); continue; }
+    const sig = { at: Date.now(), who: src.handle, how: c.how, target: c.target, tweetId: src.tweetId || null, type: src.type || null, subId: src.subId || null, subHandle: src.subHandle || null, text: (src.text || '').slice(0, 280), latMs: src.latMs ?? null,
+      chain: c.chain, address: R.norm(c.address), symbol: p.baseToken.symbol, name: p.baseToken.name, why, evidence: await evidence(c, p, src).catch(() => []), start: s, checks: [] };
+    signals.set(key, sig);
+    sig.alert = await alertWorthy(sig);
+    if (sig.alert && alerted.has(String(sig.symbol).toLowerCase())) { sig.alert = false; sig.affiliated = 'same project on another chain, already alerted'; }
+    if (sig.alert) alerted.add(String(sig.symbol).toLowerCase());
+    append('signals.jsonl', sig);
+    if (sig.alert) { sig.pipeMs = Date.now() - (src.arrivedMs || sig.at); log('ALERT', sig.how, '@' + sig.who, sig.target || '', '$' + sig.symbol, 'pipeline', sig.pipeMs + 'ms'); notifyOwner(sig).catch(e => log('tg err', e.message)).then(() => publishAlert(sig)).catch(e => log('backend err', e.message)); }
+    log('SIGNAL', c.how, '@' + src.handle, '->', c.target || '', '$' + sig.symbol, c.chain, 'mc', s.mc, 'liq', s.liq, 'age', s.ageMin + 'm', (src.latMs ?? '') + 'ms');
+  }
+}
+
+// ---------- Axiom ----------
+const seen = new Set();
+const urlsOf = (b) => (b?.urls || []).map(u => String(u.url || u.expanded_url || u)).filter(Boolean);
+async function onAxiomFrame(raw) {
+  if (!raw || raw[0] !== '{' || !raw.includes('"platform"')) return;
+  let e; try { e = JSON.parse(raw); } catch { return; }
+  const arrived = Date.now();
+  const key = e.id + ':' + e.kind;
+  if (seen.has(key)) return; seen.add(key);
+  const who = String(e.handle || '').toLowerCase();
+  if (e.kind === 'tweet') {
+    const tw = e.payload?.tweet || {}; const sub = tw.subtweet || {};
+    const t = { id: String(tw.id || e.id), handle: who, type: tw.type, ms: idMs(tw.id || e.id), arrivedMs: arrived,
+      text: tw.body?.text || '', urls: urlsOf(tw.body), mentions: (tw.body?.mentions || []).map(m => String(m.handle).toLowerCase()),
+      subId: sub.id ? String(sub.id) : null, subHandle: sub.author?.handle ? String(sub.author.handle).toLowerCase() : null, subText: sub.body?.text || '', subUrls: urlsOf(sub.body) };
+    t.latMs = t.arrivedMs - t.ms;
+    append('tweets.jsonl', t); health.tweets++;
+    if (SCANNERS.has(who)) return;
+    await emit({ handle: who, arrivedMs: arrived, tweetId: t.id, type: t.type, subId: t.subId, subHandle: t.subHandle, text: t.text, latMs: t.latMs }, await R.resolvePost(t, { live: relevant(who) }));
+    remember(t);
+  } else {
+    const p = e.payload || {};
+    const target = p.following?.handle || null;
+    const o = { id: e.id, handle: who, kind: e.kind, arrivedMs: arrived, target, targetFollowers: p.following?.metrics?.followers ?? null,
+      targetBio: p.following?.profile?.description?.text?.slice(0, 300) || null, targetUrl: p.following?.profile?.url?.url || null,
+      userBio: p.user?.profile?.description?.text?.slice(0, 300) || null };
+    append('events.jsonl', o);
+    if (e.kind === 'following_update' && target) {
+      const c = [...(await R.byHandle(target, relevant(who))), ...(await R.casIn(o.targetBio || '')).map(x => ({ ...x, src: 'bio-ca' })), ...(await R.casIn(o.targetUrl || '')).map(x => ({ ...x, src: 'profile-link-ca' })),
+        ...(o.targetUrl ? (await R.byDomainLive(o.targetUrl, relevant(who))).map(x => ({ ...x, src: x.src === 'search-site' ? 'search-site' : 'profile-site', site: o.targetUrl })) : [])]
+        .map(x => ({ ...x, how: 'follow', target: '@' + target.toLowerCase(), profileUrl: o.targetUrl, profileBio: o.targetBio, profileFollowers: o.targetFollowers }));
+      log('FOLLOW @' + who, '-> @' + target, '(' + o.targetFollowers + ')', c.length ? 'HAS TOKEN' : '');
+      await emit({ handle: who, arrivedMs: arrived }, c);
+    } else if (o.userBio) {
+      await emit({ handle: who }, (await R.casIn(o.userBio)).map(x => ({ ...x, how: 'own-bio-ca', target: null })));
+    }
+  }
+}
+
+let lastAxiomFrame = Date.now();
+// Two Axiom accounts, two X lists: 9334 = account 1 (500 slots, its Chrome is shared with winwatch),
+// 9335 = account 2 (1000 slots, its own Chrome profile in AXIOM2_PROFILE, started here if missing).
+const ACCOUNTS = [9334, 9335];
+const lastFrame = {};
+async function cdpUp(port) { try { return (await fetch('http://127.0.0.1:' + port + '/json/version', { signal: AbortSignal.timeout(3000) })).ok; } catch { return false; } }
+async function ensureChrome2() {
+  if (await cdpUp(9335)) return true;
+  if (!process.env.AXIOM2_PROFILE) return false;
+  log('starting the Chrome of Axiom account 2');
+  require('child_process').spawn('C:/Program Files/Google/Chrome/Application/chrome.exe', ['--user-data-dir=' + process.env.AXIOM2_PROFILE, '--remote-debugging-port=9335', '--no-first-run', '--no-default-browser-check', '--start-minimized', 'about:blank'], { detached: true, stdio: 'ignore' }).unref();
+  for (let i = 0; i < 20; i++) { await new Promise(r => setTimeout(r, 1500)); if (await cdpUp(9335)) return true; }
+  return false;
+}
+async function axiom(port = 9334) {
+  if (port === 9335 && !(await ensureChrome2())) { log('account 2 Chrome did not start'); return; }
+  const b = await chromium.connectOverCDP('http://127.0.0.1:' + port);
+  lastFrame[port] = Date.now();
+  // Axiom Chrome gone (winwatch restarts it): exit and let run-vipwatch.cmd start us again
+  b.on('disconnected', () => { log('axiom chrome ' + port + ' disconnected, exiting'); process.exit(1); });
+  const ctx = b.contexts()[0];
+  let page = null;
+  // close tabs left by an earlier run of this script (marked via window.name)
+  for (const pg of ctx.pages()) { try { if (await pg.evaluate(() => window.name) === 'vipwatch') await pg.close(); } catch {} }
+  const open = async () => {
+    if (page) await page.close().catch(() => {});
+    page = await ctx.newPage(); pages[port] = page; if (port === 9334 || !axPage) axPage = page;
+    page.on('websocket', ws => {
+      if (!/socials-ws/.test(ws.url())) return;
+      log('axiom socials-ws open', port);
+      ws.on('framereceived', f => { lastAxiomFrame = lastFrame[port] = Date.now(); onAxiomFrame(String(f.payload)).catch(e => log('frame err', e.message)); });
+      ws.on('close', () => log('axiom socials-ws closed', port));
+    });
+    await page.goto('https://axiom.trade/pulse', { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => { window.name = 'vipwatch'; }).catch(() => {});
+    await page.waitForTimeout(6000);
+    const l = page.getByText('My List', { exact: true }); let vis = false;
+    for (let i = 0; i < await l.count(); i++) if (await l.nth(i).isVisible()) vis = true;
+    // the footer's X button (aria-label "Social Tracker") opens the tracker that streams the list; old fixed spot as fallback
+    if (!vis) await page.locator('button[aria-label="Social Tracker"]').first().click({ timeout: 8000 }).catch(() => page.mouse.click(241, 983).catch(() => {}));
+    lastFrame[port] = Date.now();
+  };
+  await open();
+  setInterval(async () => { if (Date.now() - lastFrame[port] > 10 * 60e3) { log('axiom', port, 'quiet 10 min, reopening'); await open().catch(e => log('reopen err', e.message)); } }, 60e3);
+  const bye = async () => { await page?.close().catch(() => {}); process.exit(0); };
+  process.on('SIGINT', bye); process.on('SIGTERM', bye);
+}
+
+// ---------- follow-up market checks ----------
+// ---------- VIP win cases to the owner (owner 2026-12-15: no win cases for trending / locks, but he DOES want to see when a
+// VIP alert worked) ----------
+// Every alert of the last 24 h is priced every 2 min (DexScreener, one batched call). When its market cap first reaches 2x,
+// 5x, 10x the alert's, a short note goes to the owner as a reply under that alert: it is the case a win post would be made of.
+const WIN_STEPS = [2, 5, 10];
+async function vipWinCases() {
+  let devs = {}; try { devs = JSON.parse(fs.readFileSync(path.join(DIR, 'devs.json'), 'utf8')); } catch {}
+  const live = [...signals.values()].filter(s => s.alert && s.vip && !untracked().includes(s.who) && !devs[s.who] && Date.now() - s.at < 24 * 3600e3 && s.start?.mc > 0);
+  const byChain = {};
+  for (const s of live) (byChain[s.chain] ||= []).push(s);
+  for (const [chain, list] of Object.entries(byChain)) {
+    let best = {}; try { best = await R.dexTokens(chain, [...new Set(list.map(s => s.address))].slice(0, 30)); } catch (e) { log('wincase dex', e.message); continue; }
+    for (const s of list) {
+      const p = best[s.address]; if (!p) continue;
+      const mc = snap(p).mc; if (!(mc > 0)) continue;
+      s.peakMc = Math.max(s.peakMc || 0, mc);
+      if (s.id && s.peakMc > (s.sentPeak || s.start.mc) * 1.1) { s.sentPeak = s.peakMc; toBackend('peak', { key: s.id, peakMc: s.peakMc, at: new Date().toISOString() }); }
+      const x = s.peakMc / s.start.mc;
+      const step = WIN_STEPS.filter(k => x >= k).pop();
+      if (!step || (s.winStep || 0) >= step) continue;
+      s.winStep = step;
+      const mins = Math.round((Date.now() - s.at) / 60e3), took = mins < 120 ? mins + ' min' : (mins / 60).toFixed(1) + ' h';
+      const html = `✅ <b>X Major Interaction case</b> · <a href="https://dexscreener.com/${s.chain}/${s.address}">$${esc(s.symbol)}</a> reached ${x.toFixed(1)}x (${fmtK(s.start.mc)} → ${fmtK(s.peakMc)} mc) ${took} after @${esc(s.who)} ${VERB[s.how] || s.how} it\n<code>${s.address}</code>`;
+      log('VIP CASE', '$' + s.symbol, '@' + s.who, step + 'x');
+      fs.appendFileSync(path.join(DIR, 'vip-cases.jsonl'), JSON.stringify({ at: new Date().toISOString(), who: s.who, how: s.how, target: s.target || null, symbol: s.symbol, address: s.address, chain: s.chain, alertAt: new Date(s.at).toISOString(), startMc: s.start.mc, peakMc: s.peakMc, step, tweetId: s.tweetId || null }) + '\n');
+      try {
+        await fetch(`https://api.telegram.org/bot${process.env.ADMIN_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: process.env.ALERT_CHAT_ID, text: html, parse_mode: 'HTML', disable_web_page_preview: true, ...(s.tgMsgId ? { reply_to_message_id: s.tgMsgId, allow_sending_without_reply: true } : {}) }), signal: AbortSignal.timeout(10000) });
+      } catch (e) { log('wincase tg', e.message); }
+    }
+  }
+}
+async function checkMarkets() {
+  const now = Date.now();
+  const marks = [5, 15, 60, 240, 720].map(x => x * 60e3);
+  const due = [...signals.values()].filter(s => marks.some((mk, i) => now - s.at >= mk && s.checks.length <= i));
+  const byChain = {};
+  for (const s of due) (byChain[s.chain] ||= []).push(s);
+  for (const [chain, list] of Object.entries(byChain)) {
+    for (let i = 0; i < list.length; i += 30) {
+      const batch = list.slice(i, i + 30);
+      try {
+        const best = await R.dexTokens(chain, [...new Set(batch.map(s => s.address))]);
+        for (const s of batch) { const p = best[s.address]; const c = p ? snap(p) : {}; s.checks.push({ atMin: Math.round((now - s.at) / 60e3), mc: c.mc ?? null, liq: c.liq ?? null }); }
+      } catch (e) { log('dexscreener err', e.message); }
+    }
+  }
+  fs.writeFileSync(path.join(DIR, 'signals-state.json'), JSON.stringify([...signals.values()], null, 1));
+  fs.writeFileSync(path.join(DIR, 'state.json'), JSON.stringify({ at: new Date().toISOString(), signals: signals.size, ...idx, lastAxiomFrameAgoSec: Math.round((now - lastAxiomFrame) / 1000) }));
+}
+
+(async () => {
+  // signals from earlier runs keep being followed up
+  try { for (const s of JSON.parse(fs.readFileSync(path.join(DIR, 'signals-state.json'), 'utf8'))) signals.set(s.who + '|' + s.address, s); } catch {}
+  // an Axiom Chrome that is not up yet (winwatch restarts the 9334 one, which takes a minute): try again every 2 min
+  const connect = async (port, n = 0) => {
+    try { await axiom(port) } catch (e) {
+      log('axiom', port, 'failed', e.message.split('\n')[0]);
+      // account 2's Chrome can hang: it answers /json/version but never lets a client attach (seen 2026-12-15).
+      // After 3 tries, close that Chrome only (its login is on disk in the profile); ensureChrome2 starts it again.
+      if (port === 9335 && n === 2 && await cdpUp(9335)) {
+        log('axiom 9335 is up but hung, restarting that Chrome');
+        try { require('child_process').execSync(`powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name='chrome.exe'\\" | Where-Object { $_.CommandLine -match '${String(process.env.AXIOM2_PROFILE || '#none#').split(/[\\/]/).pop()}' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"`, { timeout: 20000 }); } catch {}
+      }
+      if (n < 15) setTimeout(() => connect(port, n + 1), 120e3); else { log('axiom', port, 'never came up, exiting for a fresh start'); process.exit(1); }
+    }
+  };
+  for (const port of ACCOUNTS) await connect(port);
+  detectScanners(); setInterval(detectScanners, 3600e3);
+  tgCommands();
+  // 127.0.0.1 only: the backend's admin "delete" on the feed untracks an account the same way the Telegram button does
+  require('http').createServer((req, res) => {
+    if (req.method !== 'POST' || req.url !== '/untrack') { res.writeHead(404).end(); return; }
+    let b = ''; req.on('data', d => { b += d; if (b.length > 1000) req.destroy(); });
+    req.on('end', async () => {
+      let h = null; try { h = String(JSON.parse(b).handle || '').toLowerCase().replace(/^@/, ''); } catch {}
+      if (!/^\w{1,15}$/.test(h || '')) { res.writeHead(400).end(); return; }
+      const done = await untrack(h).catch(() => []);
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, removedOn: done }));
+    });
+  }).listen(Number(process.env.XMAJOR_PORT || 8143), '127.0.0.1').on('error', e => log('untrack server', e.message));
+  // self check every 30 min; one warning per problem per 6h
+  const warned = {};
+  setInterval(async () => {
+    const probs = [];
+    for (const port of ACCOUNTS) { const ago = Date.now() - (lastFrame[port] || 0); if (ago > 20 * 60e3) probs.push('no posts from Axiom account ' + (port === 9334 ? 1 : 2) + ' for ' + (lastFrame[port] ? Math.round(ago / 60e3) + ' min' : 'ever') + ' (logged out of Axiom, or its Chrome / tab died)'); }
+    if (health.profFail >= 10 && health.profFail > health.profOk) probs.push('X profile lookups failing (' + health.profFail + ' failed, ' + health.profOk + ' ok): the ownership check is blocking every follow / mention alert');
+    if (health.dexFail >= 5 && health.dexFail > health.dexOk) probs.push('DexScreener refusing us (' + health.dexFail + ' failed, ' + health.dexOk + ' ok): no token prices, no alerts');
+    if (health.tweets === 0) probs.push('0 posts received in the last 30 min');
+    // the pinned / recent-posts reads (X guest API + embed timeline): the owner wants a Telegram message when they break
+    const X = R.xStats;
+    if (X.pinLimited + X.tlLimited >= 3) probs.push('X is rate-limiting the pinned / recent-posts reads (' + JSON.stringify(X) + '): a coin that is only in a dev pinned post is missed until it clears (pauses 15 min, then retries)');
+    if (X.pinFail >= 3 && X.pinFail > X.pinOk) probs.push('X pinned-post reads failing (' + X.pinFail + ' failed, ' + X.pinOk + ' ok): X may have closed guest access or changed its API; bio / site / search still work');
+    if ((X.relFail + X.relLimited) >= 3 && (X.relFail + X.relLimited) > X.relOk) probs.push('X follow checks failing (' + X.relOk + ' ok, ' + X.relFail + ' failed, ' + X.relLimited + ' refused): alerts go out without the "already follows" line; X may have closed friendships/show to guests');
+    log('health', JSON.stringify({ ...health, x: { ...R.xStats } }), probs.length ? 'PROBLEMS ' + probs.join(' | ') : 'ok');
+    for (const k in R.xStats) R.xStats[k] = 0;
+    for (const p of probs) {
+      const k = p.slice(0, 20); if (warned[k] && Date.now() - warned[k] < 6 * 3600e3) continue; warned[k] = Date.now();
+      try { await fetch(`https://api.telegram.org/bot${process.env.ADMIN_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: process.env.ALERT_CHAT_ID, text: '⚠️ X Major Interaction: ' + p }), signal: AbortSignal.timeout(10000) }); } catch {}
+    }
+    for (const k of Object.keys(health)) health[k] = 0;
+  }, 30 * 60e3);
+  setInterval(() => checkMarkets().catch(e => log('check err', e.message)), 30e3);
+  if (process.env.ADMIN_BOT_TOKEN && process.env.ALERT_CHAT_ID) setInterval(() => vipWinCases().catch(e => log('wincase err', e.message)), 120e3);
+  // hourly: add tokens our traders touched since the last pass (only unchecked ones are fetched)
+  setInterval(() => { const cp = require('child_process').spawn(process.execPath, [path.join(__dirname, 'build-index.cjs')], { stdio: 'ignore' }); cp.on('exit', () => { idx = R.loadIndex(); }); }, 3600e3);
+  // daily: rotate the Axiom list (hot accounts from the last 72h in, dead weight out); checked hourly
+  // one account at a time (the second waits for the first), each at most once per 20h
+  let rotating = false;
+  const rotateIfDue = async () => {
+    if (rotating) return; rotating = true;
+    try {
+      for (const port of ACCOUNTS) {
+        let last = 0;
+        try { for (const l of fs.readFileSync(path.join(DIR, 'rotation.jsonl'), 'utf8').trim().split(/\r?\n/)) { const o = JSON.parse(l); if (o.apply && (o.port || 9334) === port) last = Math.max(last, Date.parse(o.at)); } } catch {}
+        if (Date.now() - last < 20 * 3600e3) continue;
+        log('rotating axiom list', port);
+        await new Promise(ok => { const cp = require('child_process').spawn(process.execPath, [path.join(__dirname, 'rotate.cjs'), '--apply', '--cdp', String(port)], { stdio: 'ignore' }); cp.on('exit', (c) => { log('rotation done', port, c); ok(); }); });
+      }
+    } finally { rotating = false; }
+  };
+  setInterval(rotateIfDue, 3600e3);
+  log('vipwatch running; index', JSON.stringify(idx), 'signals carried', signals.size);
+})();

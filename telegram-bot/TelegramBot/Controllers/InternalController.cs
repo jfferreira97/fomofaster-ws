@@ -45,4 +45,63 @@ public class InternalController : ControllerBase
             .ToListAsync();
         return Ok(new { serverTime = DateTime.UtcNow, alerts = rows });
     }
+
+    // ---------- X Major Interaction (xmajor-sidecar on this machine) ----------
+
+    public record XMajorIn(string Key, DateTime At, string Who, int? WhoFollowers, string? Why, string How, string? Type, string? Act, string? Verb,
+        string? Target, string Chain, string Address, string? Symbol, string? Name, double Mc, double Liq, string? Link, string? Text,
+        string? TweetId, string? SubHandle, string? SubId, string[]? Confluence, System.Text.Json.JsonElement? Card);
+
+    // POST api/internal/xmajor/alert: one alert as it went out, with a copy of its post. Sent again with the same key = ignored.
+    [HttpPost("xmajor/alert")]
+    public async Task<IActionResult> XMajorAlert([FromBody] XMajorIn a)
+    {
+        if (!Local()) return NotFound();
+        if (string.IsNullOrWhiteSpace(a.Key) || a.Key.Length > 32 || string.IsNullOrWhiteSpace(a.Who) || string.IsNullOrWhiteSpace(a.Address)) return BadRequest();
+        if (await _db.XMajorAlerts.AnyAsync(x => x.Key == a.Key)) return Ok(new { ok = true, dup = true });
+        string? Cut(string? v, int n) => v is null ? null : v.Length <= n ? v : v[..n];
+        _db.XMajorAlerts.Add(new XMajorAlert
+        {
+            Key = a.Key, At = DateTime.SpecifyKind(a.At.ToUniversalTime(), DateTimeKind.Utc), Who = Cut(a.Who.ToLowerInvariant().TrimStart('@'), 20)!, WhoFollowers = a.WhoFollowers,
+            Why = Cut(a.Why, 120), How = Cut(a.How, 30)!, Type = Cut(a.Type, 12), Act = Cut(a.Act, 30), Verb = Cut(a.Verb, 60), Target = Cut(a.Target, 120),
+            Chain = Cut(a.Chain, 20)!, Address = Cut(a.Address, 64)!, Symbol = Cut(a.Symbol, 40), Name = Cut(a.Name, 80), Mc = a.Mc, Liq = a.Liq,
+            Link = Cut(a.Link, 400), Text = Cut(a.Text, 1000), TweetId = Cut(a.TweetId, 30), SubHandle = Cut(a.SubHandle, 20), SubId = Cut(a.SubId, 30),
+            Confluence = a.Confluence is { Length: > 0 } ? Cut(string.Join(",", a.Confluence), 200) : null,
+            CardJson = a.Card is { ValueKind: System.Text.Json.JsonValueKind.Object } c ? Cut(c.GetRawText(), 20000) : null,
+        });
+        await _db.SaveChangesAsync();
+        return Ok(new { ok = true });
+    }
+
+    public record XMajorPeakIn(string Key, double PeakMc, DateTime At);
+
+    // POST api/internal/xmajor/peak: the highest market cap the coin reached after the alert (the sidecar sends it as it climbs).
+    [HttpPost("xmajor/peak")]
+    public async Task<IActionResult> XMajorPeak([FromBody] XMajorPeakIn p)
+    {
+        if (!Local()) return NotFound();
+        var a = await _db.XMajorAlerts.FirstOrDefaultAsync(x => x.Key == p.Key);
+        if (a is null) return NotFound();
+        if (p.PeakMc > (a.PeakMc ?? 0)) { a.PeakMc = p.PeakMc; a.PeakAt = DateTime.SpecifyKind(p.At.ToUniversalTime(), DateTimeKind.Utc); await _db.SaveChangesAsync(); }
+        return Ok(new { ok = true });
+    }
+
+    // GET api/internal/xmajor/wins?sinceMinutes=1440&minX=3: alerts whose coin went at least minX times its market cap at the
+    // alert. minX=0 lists every alert of the window, peak or not: x-scout's win watcher follows those itself and makes the win posts.
+    // Accounts the admin removed are left out.
+    [HttpGet("xmajor/wins")]
+    public async Task<IActionResult> XMajorWins([FromQuery] int sinceMinutes = 1440, [FromQuery] double minX = 3)
+    {
+        if (!Local()) return NotFound();
+        var since = DateTime.UtcNow.AddMinutes(-Math.Clamp(sinceMinutes, 1, 14 * 24 * 60));
+        var rows = await _db.XMajorAlerts.AsNoTracking()
+            .Where(a => a.At >= since && a.DeletedAt == null && a.Mc > 0 && (minX <= 0 || a.PeakMc != null))
+            .OrderBy(a => a.Id).Take(500).ToListAsync();
+        var wins = rows.Where(a => minX <= 0 || (a.PeakMc ?? 0) / a.Mc >= minX).Select(a => new
+        {
+            a.Id, a.Key, At = DateTime.SpecifyKind(a.At, DateTimeKind.Utc), a.Who, a.WhoFollowers, a.How, a.Type, a.Verb, a.Target, a.Chain, a.Address, a.Symbol, a.Name, a.Mc, a.PeakMc, PeakAt = a.PeakAt is { } pa ? DateTime.SpecifyKind(pa, DateTimeKind.Utc) : (DateTime?)null,
+            x = a.PeakMc is { } pk ? Math.Round(pk / a.Mc, 2) : (double?)null, a.Act, a.TweetId, a.SubHandle, a.SubId,
+        });
+        return Ok(new { serverTime = DateTime.UtcNow, wins });
+    }
 }

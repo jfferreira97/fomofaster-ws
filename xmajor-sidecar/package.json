@@ -1,0 +1,12 @@
+{
+  "name": "xmajor-sidecar",
+  "private": true,
+  "description": "X Major Interaction: big X accounts interacting with existing projects (reads the social tracker of two logged-in Chromes over CDP)",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env run.cjs"
+  },
+  "dependencies": {
+    "playwright": "1.64.1",
+    "rettiwt-api": "7.2.0"
+  }
+}
