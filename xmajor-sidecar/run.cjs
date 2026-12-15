@@ -173,8 +173,8 @@ async function alertWorthy(s) {
   // reposts count too (owner 2026-12-15): a VIP reposting a project post is an interaction
   const aff = affiliated(s); if (aff) { s.affiliated = aff; return false; }
   if (!(s.start.mc > 0) || s.start.mc > 20e6) return false;
-  // following an old, established project's account is not news (a 2-year-old, ~$10M project followed, 2026-12-15)
-  if (s.how === 'follow' && s.start.ageMin > 180 * 1440 && s.start.mc > 3e6) { s.affiliated = 'established project (' + Math.round(s.start.ageMin / 1440) + ' days old)'; return false; }
+  // a follow / reply / mention / repost of an old, established project's account is not trench news ($BMT followed, then replied to, 2026-12-15)
+  if (['follow', 'reply', 'mention', 'quote', 'retweet'].includes(s.how) && s.start.ageMin > 180 * 1440 && s.start.mc > 3e6) { s.affiliated = 'established project (' + Math.round(s.start.ageMin / 1440) + ' days old)'; return false; }
   const f = await followersOf(s.who);
   s.followers = f;
   // trench relevance = how many Axiom traders track the account; followers alone only count for mega accounts
