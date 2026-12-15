@@ -301,7 +301,8 @@ a.nm:hover{text-decoration:underline}
 
 /* ---------- X Major Interaction tab (feature flag): big X accounts touching a coin, each with a copy of the post drawn the way X
    draws it (the card from the dead-narrative dashboard, its classes prefixed tw- so they stay apart from the hover above) ---------- */
-body.xm #filters,body.xm .banner{display:none!important}
+body.xm .banner{display:none!important}
+body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
 .r.xmr{--c:#6ab3f3}
 .r.xmr.more.x .dsk .c-tx .q{visibility:visible}
 .r.xmr .dsk .c-tx .q b{color:var(--tx);font-weight:600}
@@ -311,15 +312,37 @@ body.xm #filters,body.xm .banner{display:none!important}
 .xmd .xmline b{color:var(--tx);font-weight:600}
 .xmd .xmwhy{margin-bottom:8px;font-size:12px;line-height:1.45;color:var(--mu);overflow-wrap:anywhere}
 .xmd .xmwhy a{color:var(--c);text-decoration:none} .xmd .xmwhy a:hover{text-decoration:underline}
+.xmd .xmchk{margin:-3px 0 8px;font:11px/1.4 var(--mono);color:var(--mu)}
+.xmd .xmchk summary{display:inline-block;cursor:pointer;list-style:none;color:var(--fa);user-select:none}
+.xmd .xmchk summary::-webkit-details-marker{display:none}
+.xmd .xmchk summary::before{content:"▸ "} .xmd .xmchk[open] summary::before{content:"▾ "}
+.xmd .xmchk summary:hover{color:var(--mu)}
+.xmd .xmchk ul{list-style:none;margin:4px 0 0;padding:0 0 0 9px;border-left:2px solid var(--line2)}
+.xmd .xmchk li{padding:1px 0;overflow-wrap:anywhere}
 .xmcard{border:1px solid #425464;border-radius:13px;overflow:hidden;background:#15202B;cursor:auto}
 .xmacts{display:flex;justify-content:flex-end;gap:6px;margin-top:8px}
 .xmb{height:24px;padding:0 9px;border-radius:6px;border:1px solid var(--line2);background:var(--p);font:600 11.5px var(--sans);color:var(--mu)}
 .xmb:hover{color:var(--tx)}
 .xmb.del{color:var(--sell);border-color:rgba(240,80,110,.3)}
 .xmb[disabled]{opacity:.5;cursor:default}
-.xmhid{padding:10px 14px;font-size:12px;color:var(--fa)}
-.xmhid button{margin:2px 4px 0 0;padding:1px 7px;border:1px solid var(--line2);border-radius:5px;font:500 11.5px var(--mono);color:var(--mu)}
-.xmhid button:hover{color:var(--tx)}
+.xmmw{position:relative}
+.xmb{white-space:nowrap}
+.xmacts{flex-wrap:wrap}
+.xmmw .tmenu{top:auto;bottom:calc(100% + 6px);left:0;right:auto;width:min(300px,calc(100vw - 32px))}
+.xmmw .topt{flex-direction:column;align-items:flex-start;gap:2px;white-space:normal}
+.xmmw .topt b{font-weight:600;color:var(--tx);overflow-wrap:anywhere}
+.xmmw .topt small{font:400 11.5px/1.35 var(--sans);color:var(--fa)}
+.xmmw .topt:hover small{color:var(--mu)}
+.xmmw .mh{padding:5px 9px 3px;font:500 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--fa)}
+#xmMutes .sub{font-size:12px;line-height:1.45;color:var(--fa)}
+/* the account's X profile, on hover over its name (desktop) */
+#xmpop{position:fixed;z-index:60;width:340px;max-height:70vh;overflow:auto;scrollbar-width:none;border-radius:14px;box-shadow:0 14px 40px rgba(0,0,0,.6)}
+#xmpop[hidden]{display:none}
+#xmpop .xmcard{border-radius:14px}
+.twjoin{display:flex!important;flex-wrap:wrap;gap:4px 14px}
+.twjoin>span,.twsite{display:inline-flex;align-items:center;gap:4px}
+.twsite{color:#6CC9FB!important}
+.twsite:hover{text-decoration:underline}
 @media (max-width:759px){.xmd .xmline{display:flex}.r.xmr .dsk .c-tk .ch,.r.xmr .dsk .c-tk .cp{display:none}}   /* narrow: the ticker keeps the line, chain and copy go under it */
 .xmd .xmline{align-items:center;gap:7px;flex-wrap:wrap}
 .xmd .xmline .ch{font:600 9.5px/1 var(--mono);letter-spacing:.05em;color:var(--mu);padding:3px 5px;border:1px solid var(--line2);border-radius:4px}
@@ -488,6 +511,7 @@ body.xm #filters,body.xm .banner{display:none!important}
     <label>Min trade size ($)<input type="number" id="minUsd" min="0" step="100" placeholder="0"></label>
   </div>
   <div class="row"><span class="lbl">Muted on this feed (click to unmute)</span><span id="muted" class="row"></span></div>
+  <div class="row" id="xmMutes"><span class="lbl">Muted on this tab (click to unmute)</span><span id="xmMuted" class="row"></span><span class="sub">Only you see these mutes. Mute an account, a coin from any account, or one coin from one account, from the Mute button under an alert.</span></div>
 </section>
 <div class="thead"><span>Age</span><span>Trader</span><span>Token</span><span>Call/Thesis</span><span>Amount</span><span>MC</span></div>
 <div id="wrap"><main id="list"></main></div>
@@ -1345,6 +1369,7 @@ body.xm #filters,body.xm .banner{display:none!important}
   const xsafe = (u) => (/^https?:\/\//i.test(u || '') ? xesc(u) : '');
   const xsvg = (d, s) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const XI = {
+    link: (s) => xsvg('<path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/>', s),
     cal: (s) => xsvg('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>', s),
     eye: (s) => xsvg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', s),
     rt: (s) => xsvg('<path d="M4 11V9a3 3 0 0 1 3-3h12M16 3l3 3-3 3M20 13v2a3 3 0 0 1-3 3H5M8 21l-3-3 3-3"/>', s),
@@ -1411,8 +1436,8 @@ body.xm #filters,body.xm .banner{display:none!important}
         <a class="twhd" href="${xUser(p.handle)}" ${XOUT}>@${xesc(p.handle)}</a></div></div>
         <div class="twr"><a href="${xsafe(p.url)}" ${XOUT} title="Open on X">${XI.x(22)}</a></div></div>
       ${p.bio ? `<div class="twbio">${xText(p.bio)}</div>` : ''}
-      ${p.joined ? `<div class="twjoin">${XI.cal(16)}Joined ${xesc(xMonth(p.joined))}</div>` : ''}
-      <div class="twff"><span><b>${kfmt(p.following)}</b> Following</span><span><b>${kfmt(p.followers)}</b> Followers</span></div>
+      ${p.site || p.joined ? `<div class="twjoin">${p.site ? `<a class="twsite" href="${xsafe(p.site)}" ${XOUT}>${XI.link(16)}${xesc(String(p.site).replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>` : ''}${p.joined ? `<span>${XI.cal(16)}Joined ${xesc(xMonth(p.joined))}</span>` : ''}</div>` : ''}
+      <div class="twff">${p.following != null ? `<span><b>${kfmt(p.following)}</b> Following</span>` : ""}<span><b>${kfmt(p.followers)}</b> Followers</span></div>
       <a class="twbtn" href="${xsafe(p.url)}" ${XOUT}>See profile on X</a></div>`;
   }
 
@@ -1426,13 +1451,53 @@ body.xm #filters,body.xm .banner{display:none!important}
     return `Post: ${who} posted about ${sym}`;
   }
   const xmOpen = (a) => { const l = a.links || {}; if (st.term === 'pump' && /^sol/i.test(a.chain || '')) return 'https://pump.fun/coin/' + encodeURIComponent(a.address); return l[st.term] || l.dex || l.axiom || l.padre || null; };
-  async function xmPost(path, handle) {
-    try { const r = await fetch('/api/manage/xmajor/' + path, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ handle }) }); return r.ok ? await r.json() : null; } catch { return null; }
+  async function xmPost(path, body) {
+    try { const r = await fetch('/api/manage/xmajor/' + path, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(typeof body === 'string' ? { handle: body } : body) }); return r.ok ? await r.json() : null; } catch { return null; }
+  }
+  // "Mute" menu under an alert: the account, the coin from any account, or the coin from this account only (all personal to the reader)
+  const xmClose = () => document.querySelectorAll('.xmmw .tmenu').forEach((m) => { m.hidden = true; });
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.xmmw')) xmClose(); });
+  function xmMuteMenu(x) {
+    const w = el('span', 'xmmw'), b = el('button', 'xmb', 'Mute ▾'), m = el('div', 'tmenu'); m.hidden = true;
+    b.title = 'Hide things from your own tab. Only you are affected; undo from the funnel button at the top.';
+    const sym = x.symbol ? '$' + x.symbol : 'this coin', hasCa = !!x.address;
+    m.append(el('div', 'mh', 'Mute, only for you'));
+    const opt = (title, sub, body) => {
+      const o = el('button', 'topt'); o.type = 'button'; o.append(el('b', null, title), el('small', null, sub));
+      o.onclick = async () => { o.disabled = true; if (await xmPost('mute', body)) { track('xm:mute:' + body.kind, true); xmLoad(true); } else { o.disabled = false; alert('Could not mute. Try again.'); } };
+      m.append(o);
+    };
+    opt('Mute @' + x.who, 'All of this account’s alerts, on any coin.', { kind: 'account', handle: x.who });
+    if (hasCa) {
+      opt('Mute ' + sym, 'This coin, from any account.', { kind: 'token', address: x.address });
+      opt('Mute ' + sym + ' from @' + x.who, 'Only this account’s alerts on this coin. Its other coins still show.', { kind: 'pair', handle: x.who, address: x.address });
+    }
+    b.onclick = () => {
+      const was = m.hidden; xmClose(); m.hidden = !was; if (!was) return;
+      m.style.left = '0px'; const r = m.getBoundingClientRect(), sh = Math.min(0, innerWidth - 8 - r.right); m.style.left = Math.max(sh, 8 - r.left) + 'px';   // stay inside the screen
+    };
+    w.append(b, m); return w;
+  }
+  function xmMuteChips() {
+    const box = $('xmMuted'); if (!box) return; box.replaceChildren();
+    const ms = st.xm?.mutes || [];
+    if (!ms.length) { box.append(el('span', 'sub', 'none')); return; }
+    for (const mu of ms) {
+      const sy = mu.symbol ? '$' + mu.symbol : (mu.address ? mu.address.slice(0, 4) + '…' + mu.address.slice(-4) : '');
+      const label = mu.kind === 'token' ? sy : mu.kind === 'pair' ? sy + ' from @' + mu.handle : '@' + mu.handle;
+      const b = el('button', 'chip on', label + ' ✕');
+      b.title = (mu.kind === 'token' ? 'This coin is muted, from any account.' : mu.kind === 'pair' ? 'This coin is muted, only from @' + mu.handle + '.' : 'All of @' + mu.handle + '’s alerts are muted.') + ' Click to unmute.';
+      b.onclick = async () => { b.disabled = true; if (await xmPost('unmute', { kind: mu.kind, handle: mu.handle || undefined, address: mu.address || undefined })) xmLoad(true); else b.disabled = false; };
+      box.append(b);
+    }
   }
   // One alert, laid out like every other row of the feed (age | account | token | what it did | followers | MC), and opened under
   // its line, like a lock: why it is this coin, then the post (or the profile, for a follow) the way X draws it.
   const XM_CHAIN = { solana: 'SOL', sol: 'SOL', bsc: 'BNB', bnb: 'BNB', base: 'BASE', ethereum: 'ETH', eth: 'ETH' };
   const XM_TAG = { follow: 'follow', RETWEET: 'repost', REPLY: 'reply', QUOTE: 'quote' };
+  // A repost, quote or reply only passes on someone else's words: say so ("reposted a post mentioning"), it is weaker than linking it yourself
+  const XM_PASS = { RETWEET: 'reposted a post mentioning', QUOTE: 'quoted a post mentioning', REPLY: 'replied mentioning' };
+  const xmVerb = (x) => (['website', 'link', 'mention'].includes(x.how) && XM_PASS[x.type]) || x.verb;
   function xmRow(x) {
     const card = (() => { try { return x.card ? JSON.parse(x.card) : null; } catch { return null; } })();
     const who = String(x.who || '').toLowerCase();
@@ -1443,7 +1508,7 @@ body.xm #filters,body.xm .banner{display:none!important}
     const tag = x.how === 'follow' ? 'follow' : XM_TAG[x.type] || 'post';
     const r = el('div', 'r xmr more pmore'); r.dataset.id = a.id;
     // what it did, in the Call/Thesis column: "reposted @3eyes_iii" · "linked the site of moltbunker.com"
-    const did = () => { const s = el('span', 'q'); s.append(document.createTextNode((x.verb || tag) + (x.target ? ' ' : ''))); if (x.target) s.append(el('b', null, x.target)); if (x.confluence) s.append(document.createTextNode('  · 🔥 2nd major account')); s.title = xmWhat(x); return s; };
+    const did = () => { const s = el('span', 'q'); s.append(document.createTextNode((xmVerb(x) || tag) + (x.target ? ' ' : ''))); if (x.target) s.append(el('b', null, x.target)); if (x.confluence) s.append(document.createTextNode('  · 🔥 2nd major account')); s.title = xmWhat(x); return s; };
 
     const dsk = el('div', 'dsk');
     const cAge = el('div', 'c-age ago', ago(a.ts)); cAge.dataset.ts = a.ts;
@@ -1457,12 +1522,17 @@ body.xm #filters,body.xm .banner{display:none!important}
     const d = el('div', 'drop'), tb = el('div', 'tb xmd');
     const line = el('div', 'xmline'); line.append(did()); if (a.chain) line.append(chainEl(a)); const cp3 = copyEl(a); if (cp3) line.append(cp3); tb.append(line);   // narrow windows: the "what it did" cell has no room on the line
     if (x.link) { const wy = el('div', 'xmwhy'); wy.innerHTML = '🔎 ' + xText(String(x.link).replace(/^🔎\s*(LINK:\s*)?/u, '')) + (x.confluence ? ' · 🔥 2nd major account on this project (after ' + String(x.confluence).split(',').map((h) => '@' + xesc(h)).join(', ') + ')' : ''); tb.append(wy); }
+    const chk = String(x.checks || '').split('\n').map((l) => l.trim()).filter(Boolean);
+    if (chk.length) {
+      const ok = chk.filter((l) => l.startsWith('✅')).length, no = chk.filter((l) => l.startsWith('❌')).length;
+      const dt = el('details', 'xmchk'), sm = el('summary', null, 'checks (' + [ok ? ok + '✅' : '', no ? no + '❌' : '', chk.length - ok - no ? (chk.length - ok - no) + ' other' : ''].filter(Boolean).join(' ') + ')'), ul = el('ul');
+      for (const l of chk) ul.append(el('li', null, l));
+      dt.append(sm, ul); tb.append(dt);
+    }
     if (card) { const c = el('div', 'xmcard'); c.innerHTML = card.profile ? xProfile(card) : xTweet(card); tb.append(c); }
     else if (x.text) { const q = el('div', 'full'); q.textContent = x.text; tb.append(q); }
     const acts = el('div', 'xmacts');
-    const hide = el('button', 'xmb', 'Hide @' + x.who); hide.title = 'Stop showing this account on my tab (undo at the bottom of the list)';
-    hide.onclick = async () => { hide.disabled = true; if (await xmPost('dismiss', x.who)) { track('xm:hide', true); xmLoad(true); } else hide.disabled = false; };
-    acts.append(hide);
+    acts.append(xmMuteMenu(x));
     if (st.xm.admin) {
       const del = el('button', 'xmb del', 'Remove for everyone'); del.title = 'Stop tracking @' + x.who + ' and remove its alerts (like the untrack button on Telegram)';
       del.onclick = async () => {
@@ -1474,8 +1544,17 @@ body.xm #filters,body.xm .banner{display:none!important}
         xmLoad(true);
       };
       acts.append(del);
+      if (x.address) {
+        const dt = el('button', 'xmb del', 'Remove ' + (x.symbol ? '$' + x.symbol : 'token') + ' for everyone'); dt.title = 'Hide every alert on this coin for all users (the accounts stay tracked)';
+        dt.onclick = async () => {
+          if (!confirm('Remove ' + (x.symbol ? '$' + x.symbol : 'this token') + ' from the tab for everyone? Alerts on it from every account disappear for all users.')) return;
+          dt.disabled = true;
+          if (await xmPost('deletetoken', { address: x.address })) xmLoad(true); else { dt.disabled = false; alert('Could not remove the token. Try again.'); }
+        };
+        acts.append(dt);
+      }
     }
-    tb.append(acts); d.append(tb); r.append(dsk, d); r._a = a;
+    tb.append(acts); d.append(tb); r.append(dsk, d); r._a = a; r._x = x;
     d.addEventListener('click', (e) => e.stopPropagation());   // reading the post, its links and buttons is not a click on the coin
     d.querySelector('.twmore')?.addEventListener('click', (e) => { e.target.previousElementSibling?.classList.remove('clip'); e.target.remove(); });
     r.addEventListener('click', () => {
@@ -1485,6 +1564,43 @@ body.xm #filters,body.xm .banner{display:none!important}
     setOpen(r, !st.fold);
     return r;
   }
+  // Hover over an account's name (desktop): its X profile, the way X's own hover card shows it. Until it loads, or when X does not
+  // answer, a default card from what the alert already knows (name, picture, followers). Read by our server as a logged-out guest:
+  // a page on this site cannot use the reader's own X session, so there is no "followed by people you follow" line.
+  const xmPop = document.body.appendChild(Object.assign(el('div'), { id: 'xmpop', hidden: true }));
+  const xmProf = new Map(); let xmT = 0, xmOn = null;
+  const xmDefault = (x, av) => ({ profile: true, handle: x.who, name: x.who, avatar: av, followers: x.whoFollowers, following: null, url: xUser(x.who) });
+  function xmPlace(anchor) {
+    const r = anchor.getBoundingClientRect(), h = xmPop.offsetHeight, below = innerHeight - r.bottom;
+    xmPop.style.left = Math.max(8, Math.min(r.left, innerWidth - 348)) + 'px';
+    xmPop.style.top = (below >= h + 12 || below >= r.top ? r.bottom + 6 : Math.max(8, r.top - h - 6)) + 'px';
+  }
+  function xmShow(anchor, x, av) {
+    if (!x) return;
+    xmOn = anchor; const key = String(x.who).toLowerCase();
+    const draw = (p) => { if (xmOn !== anchor) return; xmPop.innerHTML = '<div class="xmcard">' + xProfile(p) + '</div>'; xmPop.hidden = false; xmPlace(anchor); };
+    const got = xmProf.get(key);
+    draw(got?.p || xmDefault(x, av));
+    if (!got) {
+      const e = { p: null }; xmProf.set(key, e);
+      fetch('/api/manage/xmajor/profile?handle=' + encodeURIComponent(x.who), { credentials: 'same-origin' })
+        .then((r) => (r.ok ? r.json() : null)).then((p) => { if (p) { e.p = p; draw(p); } }).catch(() => {});
+    }
+  }
+  const xmHide = () => { xmOn = null; xmPop.hidden = true; };
+  list.addEventListener('mouseover', (e) => {
+    if (!matchMedia('(hover: hover)').matches) return;
+    const c = e.target.closest?.('.r.xmr .c-tr'); if (!c || c === xmOn) return;
+    const r = c.closest('.r'); clearTimeout(xmT); xmT = setTimeout(() => xmShow(c, r._x, r._a?.av), 250);
+  });
+  list.addEventListener('mouseout', (e) => {
+    const c = e.target.closest?.('.r.xmr .c-tr'); if (!c || c.contains(e.relatedTarget) || xmPop.contains(e.relatedTarget)) return;
+    clearTimeout(xmT); xmT = setTimeout(xmHide, 200);
+  });
+  xmPop.addEventListener('mouseenter', () => clearTimeout(xmT));
+  xmPop.addEventListener('mouseleave', () => { clearTimeout(xmT); xmT = setTimeout(xmHide, 200); });
+  list.addEventListener('scroll', xmHide, { passive: true });
+
   function xmRender() {
     const top0 = list.scrollTop;
     list.replaceChildren();
@@ -1492,18 +1608,14 @@ body.xm #filters,body.xm .banner{display:none!important}
     if (!xs.length) { const e = el('div', 'empty'); e.append(el('b', null, 'No X Major Interaction this week'), document.createTextNode('When a big X account reposts, replies to, quotes or follows a coin that already trades, it shows up here.')); list.append(e); }
     for (const a of xs) list.append(xmRow(a));
     fitNames();   // the Account column fits the longest @handle, as the Trader column does
-    if (st.xm?.hidden?.length) {
-      const h = el('div', 'xmhid', 'Hidden on my tab (click to show again): ');
-      for (const w of st.xm.hidden) { const b = el('button', null, '@' + w); b.onclick = async () => { b.disabled = true; if (await xmPost('undismiss', w)) xmLoad(true); }; h.append(b); }
-      list.append(h);
-    }
+    xmMuteChips();
     list.scrollTop = top0; frame();
   }
   async function xmLoad(force) {
     try {
       const r = await fetch('/api/manage/xmajor', { credentials: 'same-origin' });
       if (!r.ok) { if (st.xm) { st.xm = null; if (st.tab === 'xmajor') st.tab = 'all'; const i = TABS.findIndex(([k]) => k === 'xmajor'); if (i >= 0) TABS.splice(i, 1); renderTabs(); rerender(); } return; }
-      const d = await r.json(), sig = JSON.stringify([d.hidden, d.alerts.map((a) => [a.id, a.peakMc])]);
+      const d = await r.json(), sig = JSON.stringify([d.hidden, d.mutes, d.alerts.map((a) => [a.id, a.peakMc])]);
       const first = !st.xm; st.xm = d;
       if (first) { TABS.push(['xmajor', 'X Major Interaction']); TAB_TIP.xmajor = 'Big X accounts reposting, replying to, quoting or following a coin that already trades (last 7 days)'; }
       renderTabs();

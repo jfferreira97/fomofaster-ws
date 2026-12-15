@@ -220,6 +220,9 @@ const VERB = { follow: 'followed', reply: 'replied to', quote: 'quoted', mention
 // explicit links: the VIP's own post (reply / quote / repost), the post it answers or quotes, the followed or tagged account, the site
 const KIND = { REPLY: 'reply', QUOTE: 'quote', RETWEET: 'repost' };
 // what kind of interaction, as an icon + word at the top of the alert (owner 2026-12-15): the post type wins over how it links
+// a repost, quote or reply only passes on someone else's words: weaker than linking it yourself, so it is worded that way
+const PASS = { RETWEET: 'reposted a post mentioning', QUOTE: 'quoted a post mentioning', REPLY: 'replied mentioning' };
+const verbOf = (s) => (['website', 'link', 'mention'].includes(s.how) && PASS[s.type]) || VERB[s.how] || s.how;
 const ACT = (s) => s.how === 'follow' ? '➕ follow' : ({ RETWEET: '🔁 repost', REPLY: '💬 reply', QUOTE: '🗨️ quote' })[s.type] || '📝 post';
 function links(s) {
   const L = [];
@@ -306,8 +309,9 @@ async function publishAlert(s) {
   if (!card && s.target && String(s.target).startsWith('@')) card = await X.profileCard(s.target);
   await toBackend('alert', {
     key: s.id, at: new Date(s.at).toISOString(), who: s.who, whoFollowers: s.followers ?? null, why: s.vip ? String(s.vip).replace(/\s*Axiom\b/g, '') : null, how: s.how, type: s.type || null, act: ACT(s),
-    verb: VERB[s.how] || s.how, target: s.target || null, chain: s.chain, address: s.address, symbol: s.symbol, name: s.name || null, mc: s.start.mc, liq: s.start.liq,
+    verb: verbOf(s), target: s.target || null, chain: s.chain, address: s.address, symbol: s.symbol, name: s.name || null, mc: s.start.mc, liq: s.start.liq,
     link: s.evidence?.length ? String(s.evidence[0]).replace(/^🔎 LINK: /, '') : (s.why || null), text: s.text || null,
+    checks: (s.evidence || []).slice(1),
     tweetId: s.tweetId || null, subHandle: s.subHandle || null, subId: s.subId || null, confluence: s.confluence || null, card,
   });
 }
@@ -322,7 +326,7 @@ async function notifyOwner(s) {
   s.id = s.id || Date.now().toString(36);
   // decluttered 2026-12-15 (owner): header, market, CA, the one line saying how the post points at the coin, the post, one line of links
   const why = s.vip && s.vip !== 'mega account' ? ' · ' + esc(s.vip) : '';
-  const html = (s.confluence ? `🔥 <b>2nd major account on this project</b> (after ${s.confluence.map(h => xl('@' + h)).join(', ')})\n` : '') + `👁 <b>X Major Interaction</b> · ${ACT(s)}\n${xl('@' + s.who)} (${fol(s.followers)}${why}) ${VERB[s.how] || s.how} ${s.target ? xl(s.target) + ' → ' : ''}<b><a href="${chart}">$${esc(s.symbol)}</a></b> (${s.chain})\n` +
+  const html = (s.confluence ? `🔥 <b>2nd major account on this project</b> (after ${s.confluence.map(h => xl('@' + h)).join(', ')})\n` : '') + `👁 <b>X Major Interaction</b> · ${ACT(s)}\n${xl('@' + s.who)} (${fol(s.followers)}${why}) ${verbOf(s)} ${s.target ? xl(s.target) + ' → ' : ''}<b><a href="${chart}">$${esc(s.symbol)}</a></b> (${s.chain})\n` +
     `mc ${fmtK(s.start.mc)} · liq ${fmtK(s.start.liq)}\n<code>${s.address}</code>\n\n` + (s.evidence?.length ? xl(String(s.evidence[0]).replace(/^🔎 LINK: /, '🔎 ')) : '🔎 ' + xl(s.why || '')) + (s.text ? `\n<i>“${xl(s.text.slice(0, 160))}”</i>` : '') + '\n\n' + links(s).join(' · ');
   for (let i = 0; i < 3; i++) {
     try {
@@ -375,6 +379,7 @@ async function evidence(c, p, src) {
   const acct = c.target && String(c.target).startsWith('@') ? String(c.target).slice(1).toLowerCase() : null;
   const tokX = (p.info?.socials || []).filter(x => /twitter|x/.test(x.type || '') || /(x|twitter)\.com\//i.test(x.url || '')).map(x => String(x.url || '').replace(/^https?:\/\/(www\.)?(x|twitter)\.com\//i, '').split(/[/?]/)[0].toLowerCase()).filter(Boolean);
   const tokSites = (p.info?.websites || []).map(w => w.url).filter(Boolean);
+  const kind = ({ RETWEET: 'repost', REPLY: 'reply', QUOTE: 'quote' })[src.type] || 'post';   // say what it was: "@x's repost links ..."
   const via = {
     'token-x': `${S} lists @${acct} as its X (pump.fun / DexScreener metadata)`,
     'bio-ca': `@${acct}'s bio has ${S}'s CA`,
@@ -382,9 +387,9 @@ async function evidence(c, p, src) {
     'pinned-ca': `@${acct}'s pinned post has ${S}'s CA`,
     'timeline-ca': `@${acct}'s recent posts share ${S}'s CA`,
     'profile-site': `@${acct}'s profile link (${c.site || ''}) is ${S}'s website`,
-    'post-ca': `@${src.handle}'s post contains the CA`,
+    'post-ca': `@${src.handle}'s ${kind} contains the CA`,
     'sub-ca': `the post by ${c.target || '?'} that @${src.handle} replied to / quoted contains the CA`,
-    'post-site': `@${src.handle}'s post links ${c.site || c.target}, which is ${S}'s website`,
+    'post-site': `@${src.handle}'s ${kind} ${kind === 'post' ? 'links' : 'mentions'} ${c.site || c.target}, which is ${S}'s website`,
     'search-x': `found live: ${S} lists @${acct} as its X (DexScreener search)`,
     'search-site': `found live: ${S}'s website is ${c.site || c.target} (DexScreener search)`,
   }[c.src] || c.src || c.how;
@@ -542,7 +547,7 @@ async function vipWinCases() {
       if (!step || (s.winStep || 0) >= step) continue;
       s.winStep = step;
       const mins = Math.round((Date.now() - s.at) / 60e3), took = mins < 120 ? mins + ' min' : (mins / 60).toFixed(1) + ' h';
-      const html = `✅ <b>X Major Interaction case</b> · <a href="https://dexscreener.com/${s.chain}/${s.address}">$${esc(s.symbol)}</a> reached ${x.toFixed(1)}x (${fmtK(s.start.mc)} → ${fmtK(s.peakMc)} mc) ${took} after @${esc(s.who)} ${VERB[s.how] || s.how} it\n<code>${s.address}</code>`;
+      const html = `✅ <b>X Major Interaction case</b> · <a href="https://dexscreener.com/${s.chain}/${s.address}">$${esc(s.symbol)}</a> reached ${x.toFixed(1)}x (${fmtK(s.start.mc)} → ${fmtK(s.peakMc)} mc) ${took} after @${esc(s.who)} ${verbOf(s)} it\n<code>${s.address}</code>`;
       log('VIP CASE', '$' + s.symbol, '@' + s.who, step + 'x');
       fs.appendFileSync(path.join(DIR, 'vip-cases.jsonl'), JSON.stringify({ at: new Date().toISOString(), who: s.who, how: s.how, target: s.target || null, symbol: s.symbol, address: s.address, chain: s.chain, alertAt: new Date(s.at).toISOString(), startMc: s.start.mc, peakMc: s.peakMc, step, tweetId: s.tweetId || null }) + '\n');
       try {
@@ -590,7 +595,17 @@ async function checkMarkets() {
   detectScanners(); setInterval(detectScanners, 3600e3);
   tgCommands();
   // 127.0.0.1 only: the backend's admin "delete" on the feed untracks an account the same way the Telegram button does
+  // GET /profile?handle=h: the account's X profile (banner, bio, site, counts) for the feed's hover card; 6 h cache, X as a guest
+  const profCache = new Map();
   require('http').createServer((req, res) => {
+    const pm = req.method === 'GET' && /^\/profile\?handle=@?(\w{1,15})$/.exec(req.url || '');
+    if (pm) {
+      const h = pm[1].toLowerCase(), hit = profCache.get(h);
+      const send = (p) => res.writeHead(p ? 200 : 404, { 'content-type': 'application/json' }).end(p ? JSON.stringify(p) : '');
+      if (hit && Date.now() - hit.at < (hit.p ? 6 * 3600e3 : 600e3)) return send(hit.p);
+      X.profileCard(h).then((p) => { profCache.set(h, { at: Date.now(), p }); if (profCache.size > 2000) profCache.delete(profCache.keys().next().value); send(p); }).catch(() => send(null));
+      return;
+    }
     if (req.method !== 'POST' || req.url !== '/untrack') { res.writeHead(404).end(); return; }
     let b = ''; req.on('data', d => { b += d; if (b.length > 1000) req.destroy(); });
     req.on('end', async () => {

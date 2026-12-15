@@ -50,7 +50,7 @@ public class InternalController : ControllerBase
 
     public record XMajorIn(string Key, DateTime At, string Who, int? WhoFollowers, string? Why, string How, string? Type, string? Act, string? Verb,
         string? Target, string Chain, string Address, string? Symbol, string? Name, double Mc, double Liq, string? Link, string? Text,
-        string? TweetId, string? SubHandle, string? SubId, string[]? Confluence, System.Text.Json.JsonElement? Card);
+        string? TweetId, string? SubHandle, string? SubId, string[]? Confluence, System.Text.Json.JsonElement? Card, string[]? Checks = null);
 
     // POST api/internal/xmajor/alert: one alert as it went out, with a copy of its post. Sent again with the same key = ignored.
     [HttpPost("xmajor/alert")]
@@ -65,7 +65,7 @@ public class InternalController : ControllerBase
             Key = a.Key, At = DateTime.SpecifyKind(a.At.ToUniversalTime(), DateTimeKind.Utc), Who = Cut(a.Who.ToLowerInvariant().TrimStart('@'), 20)!, WhoFollowers = a.WhoFollowers,
             Why = Cut(a.Why, 120), How = Cut(a.How, 30)!, Type = Cut(a.Type, 12), Act = Cut(a.Act, 30), Verb = Cut(a.Verb, 60), Target = Cut(a.Target, 120),
             Chain = Cut(a.Chain, 20)!, Address = Cut(a.Address, 64)!, Symbol = Cut(a.Symbol, 40), Name = Cut(a.Name, 80), Mc = a.Mc, Liq = a.Liq,
-            Link = Cut(a.Link, 400), Text = Cut(a.Text, 1000), TweetId = Cut(a.TweetId, 30), SubHandle = Cut(a.SubHandle, 20), SubId = Cut(a.SubId, 30),
+            Link = Cut(a.Link, 400), Checks = a.Checks is { Length: > 0 } ? Cut(string.Join("\n", a.Checks.Where(l => !string.IsNullOrWhiteSpace(l))), 2000) : null, Text = Cut(a.Text, 1000), TweetId = Cut(a.TweetId, 30), SubHandle = Cut(a.SubHandle, 20), SubId = Cut(a.SubId, 30),
             Confluence = a.Confluence is { Length: > 0 } ? Cut(string.Join(",", a.Confluence), 200) : null,
             CardJson = a.Card is { ValueKind: System.Text.Json.JsonValueKind.Object } c ? Cut(c.GetRawText(), 20000) : null,
         });

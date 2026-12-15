@@ -27,6 +27,7 @@ const lines = (f) => { try { return fs.readFileSync(path.join(DIR, f), 'utf8').s
       why: s.vip ? String(s.vip).replace(/\s*Axiom\b/g, '') : null, how: s.how, type: s.type || null, act: ACT(s), verb: VERB[s.how] || s.how,
       target: s.target || null, chain: s.chain, address: s.address, symbol: s.symbol, name: s.name || null, mc: s.start?.mc ?? null, liq: s.start?.liq ?? null,
       link: s.evidence?.length ? String(s.evidence[0]).replace(/^🔎 LINK: /, '') : (s.why || null), text: s.text || null,
+      checks: (s.evidence || []).slice(1),
       tweetId: s.tweetId || null, subHandle: s.subHandle || null, subId: s.subId || null, confluence: s.confluence || null, card,
     };
     const r = await fetch(BACKEND + '/api/internal/xmajor/alert', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
