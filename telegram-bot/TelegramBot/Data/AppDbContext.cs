@@ -59,8 +59,10 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<XMajorDismissal>(entity =>
         {
             entity.HasKey(e => e.Id);
-            entity.HasIndex(e => new { e.UserId, e.Handle }).IsUnique();
+            entity.HasIndex(e => new { e.UserId, e.Kind, e.Handle, e.Address }).IsUnique();
             entity.Property(e => e.Handle).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.Kind).IsRequired().HasMaxLength(10).HasDefaultValue("account");
+            entity.Property(e => e.Address).IsRequired().HasMaxLength(100).HasDefaultValue("");
         });
 
         modelBuilder.Entity<ReferralCode>(entity =>

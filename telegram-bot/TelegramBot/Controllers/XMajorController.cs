@@ -48,18 +48,28 @@ public class XMajorController : ControllerBase
         var (user, admin) = await ViewerAsync();
         if (user is null) return NotFound();
         var since = DateTime.UtcNow.AddDays(-Math.Clamp(days, 1, 14));
-        var hidden = await _db.XMajorDismissals.AsNoTracking().Where(d => d.UserId == user.Id).Select(d => d.Handle).ToListAsync();
+        var all = await _db.XMajorDismissals.AsNoTracking().Where(d => d.UserId == user.Id || (d.UserId == 0 && d.Kind == "token")).ToListAsync();
+        var hidden = all.Where(d => d.UserId == user.Id && d.Kind == "account").Select(d => d.Handle).ToList();
+        var tokens = all.Where(d => d.Kind == "token").Select(d => d.Address).ToList();
+        var pairs = all.Where(d => d.Kind == "pair").Select(d => d.Handle + "|" + d.Address).ToList();
         var rows = await _db.XMajorAlerts.AsNoTracking()
-            .Where(a => a.At >= since && a.DeletedAt == null && !hidden.Contains(a.Who))
+            .Where(a => a.At >= since && a.DeletedAt == null && !hidden.Contains(a.Who)
+                && (a.Address == null || !tokens.Contains(a.Address)) && !pairs.Contains(a.Who + "|" + (a.Address ?? "")))
             .OrderByDescending(a => a.At).Take(300).ToListAsync();
+        var mine = all.Where(d => d.UserId == user.Id).OrderByDescending(d => d.At).ToList();
+        var addrs = mine.Where(d => d.Address != "").Select(d => d.Address).Distinct().ToList();
+        var syms = addrs.Count == 0 ? new Dictionary<string, string?>() : (await _db.XMajorAlerts.AsNoTracking().Where(a => a.Address != null && addrs.Contains(a.Address))
+            .OrderByDescending(a => a.At).Select(a => new { a.Address, a.Symbol }).ToListAsync())
+            .GroupBy(a => a.Address!).ToDictionary(g => g.Key, g => g.Select(a => a.Symbol).FirstOrDefault(s => !string.IsNullOrEmpty(s)));
         return Ok(new
         {
             admin,
             hidden,
+            mutes = mine.Select(d => new { kind = d.Kind, handle = d.Handle, address = d.Address, symbol = syms.TryGetValue(d.Address, out var sy) ? sy : null }),
             alerts = rows.Select(a => new
             {
                 a.Id, At = Utc(a.At), a.Who, a.WhoFollowers, a.Why, a.How, a.Type, a.Act, a.Verb, a.Target, a.Chain, a.Address, a.Symbol, a.Name, a.Mc, a.Liq,
-                a.Link, a.Text, a.TweetId, a.SubHandle, a.SubId, confluence = a.Confluence, card = a.CardJson, a.PeakMc, PeakAt = a.PeakAt is { } pa ? Utc(pa) : (DateTime?)null,
+                a.Link, a.Checks, a.Text, a.TweetId, a.SubHandle, a.SubId, confluence = a.Confluence, card = a.CardJson, a.PeakMc, PeakAt = a.PeakAt is { } pa ? Utc(pa) : (DateTime?)null,
                 links = Links(a.Chain, a.Address),
             }),
         });
@@ -82,31 +92,97 @@ public class XMajorController : ControllerBase
     public record HandleIn(string Handle);
     private static string? CleanHandle(string? h) { var x = (h ?? "").Trim().TrimStart('@').ToLowerInvariant(); return System.Text.RegularExpressions.Regex.IsMatch(x, "^[a-z0-9_]{1,15}$") ? x : null; }
 
-    // POST api/manage/xmajor/dismiss {handle}: hide this account from my tab.
-    [HttpPost("dismiss")]
-    public async Task<IActionResult> Dismiss([FromBody] HandleIn body)
+    // GET api/manage/xmajor/profile?handle=h: the X profile behind an account's name, for the tab's hover card (read by the sidecar
+    // as a logged-out guest and cached there). A viewer's own X session can't be used from this site, so no "followed by" line.
+    [HttpGet("profile")]
+    public async Task<IActionResult> Profile([FromQuery] string handle)
     {
         var (user, _) = await ViewerAsync();
         if (user is null) return NotFound();
-        var h = CleanHandle(body.Handle); if (h is null) return BadRequest();
-        if (!await _db.XMajorDismissals.AnyAsync(d => d.UserId == user.Id && d.Handle == h))
+        var h = CleanHandle(handle); if (h is null) return BadRequest();
+        try
         {
-            _db.XMajorDismissals.Add(new XMajorDismissal { UserId = user.Id, Handle = h, At = DateTime.UtcNow });
+            var url = (_config["Sidecars:XMajorControlUrl"] ?? "http://127.0.0.1:8143") + "/profile?handle=" + h;
+            var r = await _http.CreateClient(HttpClientName).GetAsync(url);
+            if (!r.IsSuccessStatusCode) return NotFound();
+            Response.Headers.CacheControl = "private, max-age=3600";
+            return Content(await r.Content.ReadAsStringAsync(), "application/json");
+        }
+        catch (Exception ex) { _logger.LogDebug(ex, "xmajor profile {Handle}", h); return NotFound(); }
+    }
+
+    public record MuteIn(string? Kind, string? Handle, string? Address);
+
+    // Solana base58 (32-44 chars, case kept) or an EVM address (0x + 40 hex, lower-cased).
+    private static string? CleanAddress(string? a)
+    {
+        var x = (a ?? "").Trim();
+        if (System.Text.RegularExpressions.Regex.IsMatch(x, "^0x[0-9a-fA-F]{40}$")) return x.ToLowerInvariant();
+        return System.Text.RegularExpressions.Regex.IsMatch(x, "^[1-9A-HJ-NP-Za-km-z]{32,44}$") ? x : null;
+    }
+
+    // Normalizes a mute request to (kind, handle, address) using the storage convention: token -> handle "", account -> address "".
+    private static (string Kind, string Handle, string Address)? Key(MuteIn b)
+    {
+        var kind = (b.Kind ?? "account").Trim().ToLowerInvariant();
+        var h = CleanHandle(b.Handle); var a = CleanAddress(b.Address);
+        return kind switch
+        {
+            "account" when h is not null => ("account", h, ""),
+            "token" when a is not null => ("token", "", a),
+            "pair" when h is not null && a is not null => ("pair", h, a),
+            _ => null,
+        };
+    }
+
+    private async Task<IActionResult> AddMute(int userId, MuteIn body)
+    {
+        var k = Key(body); if (k is null) return BadRequest();
+        var (kind, h, a) = k.Value;
+        if (!await _db.XMajorDismissals.AnyAsync(d => d.UserId == userId && d.Kind == kind && d.Handle == h && d.Address == a))
+        {
+            _db.XMajorDismissals.Add(new XMajorDismissal { UserId = userId, Kind = kind, Handle = h, Address = a, At = DateTime.UtcNow });
             await _db.SaveChangesAsync();
         }
         return Ok(new { ok = true });
     }
 
-    // POST api/manage/xmajor/undismiss {handle}: show it again (the undo of dismiss).
-    [HttpPost("undismiss")]
-    public async Task<IActionResult> Undismiss([FromBody] HandleIn body)
+    // POST api/manage/xmajor/mute {kind: account|token|pair, handle?, address?}: hide that from my tab only.
+    [HttpPost("mute")]
+    public async Task<IActionResult> Mute([FromBody] MuteIn body)
     {
         var (user, _) = await ViewerAsync();
         if (user is null) return NotFound();
-        var h = CleanHandle(body.Handle); if (h is null) return BadRequest();
-        await _db.XMajorDismissals.Where(d => d.UserId == user.Id && d.Handle == h).ExecuteDeleteAsync();
+        return await AddMute(user.Id, body);
+    }
+
+    // POST api/manage/xmajor/unmute {kind, handle?, address?}: show it again.
+    [HttpPost("unmute")]
+    public async Task<IActionResult> Unmute([FromBody] MuteIn body)
+    {
+        var (user, _) = await ViewerAsync();
+        if (user is null) return NotFound();
+        var k = Key(body); if (k is null) return BadRequest();
+        var (kind, h, a) = k.Value;
+        await _db.XMajorDismissals.Where(d => d.UserId == user.Id && d.Kind == kind && d.Handle == h && d.Address == a).ExecuteDeleteAsync();
         return Ok(new { ok = true });
     }
+
+    // POST api/manage/xmajor/deletetoken {address} (owner only): hide this token's alerts for everyone (a UserId 0 token entry).
+    [HttpPost("deletetoken")]
+    public async Task<IActionResult> DeleteToken([FromBody] MuteIn body)
+    {
+        var (user, admin) = await ViewerAsync();
+        if (user is null || !admin) return NotFound();
+        return await AddMute(0, new MuteIn("token", null, body.Address));
+    }
+
+    // The old page's dismiss / undismiss {handle}: aliases for an account mute (a cached page may still call them).
+    [HttpPost("dismiss")]
+    public Task<IActionResult> Dismiss([FromBody] HandleIn body) => Mute(new MuteIn("account", body.Handle, null));
+
+    [HttpPost("undismiss")]
+    public Task<IActionResult> Undismiss([FromBody] HandleIn body) => Unmute(new MuteIn("account", body.Handle, null));
 
     // POST api/manage/xmajor/delete {handle} (owner only): untrack the account at the source and hide its alerts for everyone.
     [HttpPost("delete")]

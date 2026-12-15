@@ -279,6 +279,9 @@ namespace TelegramBot.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Checks")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Confluence")
                         .HasColumnType("TEXT");
 
@@ -363,6 +366,13 @@ namespace TelegramBot.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("Address")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
                     b.Property<DateTime>("At")
                         .HasColumnType("TEXT");
 
@@ -371,12 +381,19 @@ namespace TelegramBot.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("account");
+
                     b.Property<int>("UserId")
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId", "Handle")
+                    b.HasIndex("UserId", "Kind", "Handle", "Address")
                         .IsUnique();
 
                     b.ToTable("XMajorDismissals");

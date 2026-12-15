@@ -23,6 +23,7 @@ public class XMajorAlert
     public double Mc { get; set; }                           // market cap when the alert went out
     public double Liq { get; set; }
     public string? Link { get; set; }                        // how the post points at the coin, in one line
+    public string? Checks { get; set; }                      // the alert's check lines (✅/❌ ...) joined with \n
     public string? Text { get; set; }
     public string? TweetId { get; set; }
     public string? SubHandle { get; set; }
@@ -34,11 +35,14 @@ public class XMajorAlert
     public DateTime? DeletedAt { get; set; }                 // the admin untracked the account: hidden for everyone
 }
 
-// A user hid one big account from their own X Major Interaction tab.
+// A user muted something on their own X Major Interaction tab: an account (Kind "account", Address ""), a token from any
+// account (Kind "token", Handle ""), or one token from one account (Kind "pair"). UserId 0 + token = removed for everyone.
 public class XMajorDismissal
 {
     public int Id { get; set; }
     public int UserId { get; set; }
+    public string Kind { get; set; } = "account";
     public string Handle { get; set; } = string.Empty;
+    public string Address { get; set; } = string.Empty;
     public DateTime At { get; set; }
 }
