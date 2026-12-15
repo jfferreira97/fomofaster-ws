@@ -41,6 +41,14 @@ public class TraderRatingStats
     public double? MedianPeak24h { get; set; }       // typical 24h peak, as a multiple of the entry
     public double? AvgPerCall { get; set; }
 
+    // Actionability: how much of the edge a follower can actually get. Live calls = replayed on 1-second bars
+    // (follower buys 2 s after the call). Jump = FollowGap, how far the price ran in those 2 s.
+    public int LiveCalls { get; set; }
+    public bool RatedOnLive { get; set; }                 // the rating used only the live calls
+    public double? JumpMed { get; set; }                  // median FollowGap over live calls
+    public double? JumpBigShare { get; set; }             // share of those with FollowGap >= 0.10
+    public double? AvgPerCallAtCall { get; set; }         // AvgPerCall's formula on the *AtCall EVs (trader's own price); null under 3 calls
+
     // What users sort by on /manage. ScoreRank: the composite score as a percentile among rated
     // traders (80 = better than 80% of them). The *Rank fields place each ingredient the same
     // way, so the score's hover breakdown can say where a trader stands on each.
@@ -95,6 +103,14 @@ public static class TraderRatingCalculator
         "15m" => c.EvQuick, "1h" => c.EvScalp, "4h" => c.EvFlip, _ => c.EvRunner
     };
 
+    private static double? ExitAtCall(CallOutcome c, string window) => window switch
+    {
+        "15m" => c.EvQuickAtCall, "1h" => c.EvScalpAtCall, "4h" => c.EvFlipAtCall, _ => c.EvRunnerAtCall
+    };
+
+    private const int MinAtCallCalls = 3;
+    private const double JumpBig = 0.10;
+
     private class Work
     {
         public TraderSample S = null!;
@@ -108,6 +124,11 @@ public static class TraderRatingCalculator
         public string BestWindow = "1h";
         public double Best;
         public double? Score, EvAll;
+        public int LiveCalls;
+        public bool RatedOnLive;
+        public double? JumpMed, JumpBigShare, EvAllAtCall;
+        public int AtCallCalls;
+        public Dictionary<string, (double Ev, int N)> EvAt = new();
         public string? Cut;
         public List<string> Reasons = new();
         public bool IsHolder => S.Own is { Closed: >= HolderMinClosed } o && o.MedianHoldMinutes >= HolderMinHoldMinutes && o.RealizedUsd > 0;
@@ -118,6 +139,20 @@ public static class TraderRatingCalculator
         var all = samples.Select(s =>
         {
             var w = new Work { S = s, Sims = s.Basis.Where(c => c.Status == CallOutcomeStatus.Ok).ToList() };
+            // Calls replayed on 1-second bars (follower enters 2 s after the call) measure a follower better than 1-minute ones,
+            // which can enter after a spike has faded. A trader with enough of them is rated on those only; otherwise on all.
+            var sec = w.Sims.Where(c => c.EntryMode == "1s").ToList();
+            if (sec.Count >= MinCalls) { w.Sims = sec; w.RatedOnLive = true; }
+            w.LiveCalls = sec.Count;
+            var gaps = sec.Where(c => c.FollowGap != null).Select(c => c.FollowGap!.Value).ToList();
+            if (gaps.Count > 0) { w.JumpMed = Q(gaps, 0.5); w.JumpBigShare = gaps.Count(g => g >= JumpBig) / (double)gaps.Count; }
+            w.AtCallCalls = sec.Count(c => Windows.Any(win => ExitAtCall(c, win) != null));
+            if (w.AtCallCalls >= MinAtCallCalls)
+                foreach (var win in Windows)
+                {
+                    var av = sec.Select(c => ExitAtCall(c, win)).Where(v => v != null).Select(v => v!.Value).ToList();
+                    if (av.Count > 0) w.EvAt[win] = (av.Average(), av.Count);
+                }
             var sims = w.Sims;
             if (sims.Count > 0)
             {
@@ -154,8 +189,17 @@ public static class TraderRatingCalculator
         });
         var popHit2x = rated.Count > 0 ? rated.Average(w => w.Hit2x) : 0;
         var popSl30 = rated.Count > 0 ? rated.Average(w => w.Sl30) : 0;
+        // the same shrink for the trader-price view, toward the population of that view
+        var popAt = Windows.ToDictionary(win => win, win =>
+        {
+            var xs = rated.Where(w => w.EvAt.ContainsKey(win)).Select(w => w.EvAt[win].Ev).ToList();
+            return xs.Count > 0 ? xs.Average() : 0;
+        });
         static double Sh(double v, int n, double prior, double k) => (v * n + prior * k) / (n + k);
         double Shrunk(Work w, string win, double k) => w.Ev.TryGetValue(win, out var e) ? Sh(e.Ev, e.N, pop[win], k) : pop[win];
+
+        foreach (var w in rated.Where(w => w.EvAt.Count > 0))
+            w.EvAllAtCall = Windows.Average(win => w.EvAt.TryGetValue(win, out var e) ? Sh(e.Ev, e.N, popAt[win], 30) : popAt[win]);
 
         foreach (var w in rated)
         {
@@ -268,7 +312,12 @@ public static class TraderRatingCalculator
         };
         if (w.Style == TraderCategories.Holder && w.S.Own is { } own)
             stats.Summary = $"Holds their own buys ~{own.MedianHoldMinutes / 60:0}h typically and made {Usd(own.RealizedUsd)} on {own.Closed} closed positions in the last 30 days.";
+        stats.LiveCalls = w.LiveCalls;
+        stats.RatedOnLive = w.RatedOnLive;
+        stats.JumpMed = Round(w.JumpMed);
+        stats.JumpBigShare = Round(w.JumpBigShare);
         if (w.N < MinCalls) return stats;
+        stats.AvgPerCallAtCall = Round(w.EvAllAtCall);
 
         stats.Hit50In15m = Round(w.Hit50In15m);
         stats.Hit2xIn24h = Round(w.Hit2x);

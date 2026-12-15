@@ -7,6 +7,7 @@ import { startAlertStream, type AlertStream, type StreamEvent } from './stream';
 import { startNatsMirror, type NatsMirror } from './natsMirror';
 import { logPumpTrade, tradeFromEvent, tradeFromItem, type PumpTradeRecord } from './tradeLog';
 import { startControlServer } from './control';
+import { startTradeWatch, type TradeWatcher } from './tradeWatch';
 import { startLogRetention } from './logRetention';
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
@@ -14,6 +15,9 @@ import { join } from 'path';
 // Follows on request (control.ts) go through the page that is current right now; null while there is none.
 const CONTROL_PORT = process.env.CONTROL_PORT === undefined ? 8142 : Number(process.env.CONTROL_PORT) || 0;
 let livePage: import('playwright').Page | null = null;
+// Price paths after calls, from pump.fun's live trade stream (tradeWatch.ts); the control API's /watch and every callout feed it.
+let tradeWatcher: TradeWatcher | null = null;
+const SOLANA_CHAIN = 1399811149;
 
 const ts = () => { const d = new Date(); return `[${new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().replace('T', ' ').slice(0, 19)}]`; };
 
@@ -188,6 +192,8 @@ async function session(firstRun: boolean): Promise<void> {
                 // what natsMirror.ts needs to connect like the worker does: the CORE server + the site's public subscriber
                 // login, and the per-user token once pump.fun turns it on. Kept in the page, read only by natsMirror.ts.
                 if (m.type === 'configs' && m.configs && m.configs.CORE) window.__natsCore = m.configs.CORE;
+                if (m.type === 'configs' && m.configs && m.configs.UNIFIED) window.__natsUnified = m.configs.UNIFIED;
+                if (m.type === 'auth' && m.instance === 'UNIFIED') window.__natsUnifiedJwt = (m.auth && m.auth.jwt) || null;
                 if (m.type === 'auth' && m.instance === 'CORE') window.__natsJwt = (m.auth && m.auth.jwt) || null;
                 if (m.type === 'subscribe' && typeof m.channel === 'string' && m.channel.indexOf('alertsFeed.user.') === 0) window.__pageAlertsSub = true;
                 const o = { dir: 'out', type: m.type, instance: m.instance };
@@ -356,6 +362,10 @@ async function session(firstRun: boolean): Promise<void> {
       if (!transformed) return; // update/quote — not ingested (see HANDOFF.md)
       const id = transformed.externalId;
       if (!claim(id)) return;   // already handled or in flight
+      // the price path after a callout, for the follower replay (only fresh ones: a feed fetch after a restart brings old ones)
+      if (transformed.structured.kind === 'callout' && item.chainId === SOLANA_CHAIN && Date.now() - Date.parse(transformed.structured.createdAt) < 120_000) {
+        try { tradeWatcher?.watch(item.coinMint, Date.parse(transformed.structured.createdAt), `pump:${id}`.slice(0, 64)); } catch { /* never in the way of the alert */ }
+      }
       const seenLagMs = seenAtMs - Date.parse(transformed.structured.createdAt);
       void (async () => {
         try {
@@ -678,7 +688,9 @@ async function session(firstRun: boolean): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  if (CONTROL_PORT) startControlServer(CONTROL_PORT, () => livePage, (m) => console.log(`${ts()} ${m}`));
+  const logLine = (m: string) => console.log(`${ts()} ${m}`);
+  try { tradeWatcher = startTradeWatch({ page: () => livePage, log: logLine }); } catch (err) { console.error(`${ts()} [tradewatch] not started:`, err); }
+  if (CONTROL_PORT) startControlServer(CONTROL_PORT, () => livePage, logLine, (mint, callMs, key) => tradeWatcher?.watch(mint, callMs, key) ?? false);
   startLogRetention();
   let firstRun = true;
   for (;;) {

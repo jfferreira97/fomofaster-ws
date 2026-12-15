@@ -152,6 +152,9 @@ public class NotificationsController : ControllerBase
                 return Ok(new { accepted = false, reason = "duplicate" });
             }
 
+            // a tracked trader's thesis or buy on Solana: have the pump sidecar record the coin's price path for the follower replay
+            EntryCaptureTrigger.Watch(req.Trader, req.WsType, req.NetworkId, req.ContractAddress, wsEvent?.CreatedAt, req.WsId);
+
             var chain = ChainInfo.FromNetworkId(req.NetworkId);
             if (chain is null)
                 _logger.LogWarning("Unmapped networkId {NetworkId} on {Ticker} ({ContractAddress}) — the alert still ships, but without chain links or per-chain settings. Add it to ChainInfo.",

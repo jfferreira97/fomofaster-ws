@@ -61,23 +61,42 @@ namespace TelegramBot.Migrations
                     b.Property<DateTime>("CalledAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("EntryMode")
+                        .HasMaxLength(4)
+                        .HasColumnType("TEXT");
+
                     b.Property<double?>("EntryVsCall")
                         .HasColumnType("REAL");
 
                     b.Property<double?>("EvFlip")
                         .HasColumnType("REAL");
 
+                    b.Property<double?>("EvFlipAtCall")
+                        .HasColumnType("REAL");
+
                     b.Property<double?>("EvQuick")
+                        .HasColumnType("REAL");
+
+                    b.Property<double?>("EvQuickAtCall")
                         .HasColumnType("REAL");
 
                     b.Property<double?>("EvRunner")
                         .HasColumnType("REAL");
 
+                    b.Property<double?>("EvRunnerAtCall")
+                        .HasColumnType("REAL");
+
                     b.Property<double?>("EvScalp")
+                        .HasColumnType("REAL");
+
+                    b.Property<double?>("EvScalpAtCall")
                         .HasColumnType("REAL");
 
                     b.Property<DateTime?>("EvaluatedAt")
                         .HasColumnType("TEXT");
+
+                    b.Property<double?>("FollowGap")
+                        .HasColumnType("REAL");
 
                     b.Property<string>("Kind")
                         .IsRequired()
@@ -99,7 +118,13 @@ namespace TelegramBot.Migrations
                     b.Property<double?>("Pk1h")
                         .HasColumnType("REAL");
 
+                    b.Property<double?>("Pk1hAtCall")
+                        .HasColumnType("REAL");
+
                     b.Property<double?>("Pk24h")
+                        .HasColumnType("REAL");
+
+                    b.Property<double?>("PriceAtCall")
                         .HasColumnType("REAL");
 
                     b.Property<double?>("R1h")
@@ -145,6 +170,41 @@ namespace TelegramBot.Migrations
                         .IsUnique();
 
                     b.ToTable("CallOutcomes");
+                });
+
+            modelBuilder.Entity("TelegramBot.Models.EntryCapture", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CallMs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CapturedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Key")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Mint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("NetworkId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PathJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Mint", "CallMs");
+
+                    b.ToTable("EntryCaptures");
                 });
 
             modelBuilder.Entity("TelegramBot.Models.ConfluenceAlert", b =>

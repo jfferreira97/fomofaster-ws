@@ -103,3 +103,20 @@ export async function heartbeat(status?: SidecarStatus): Promise<void> {
     console.warn(`${ts()} [client] ❌ heartbeat POST failed — backend unreachable?`);
   }
 }
+
+// A call's price path from the live trade stream (tradeWatch.ts), for the backend's follower replay. Never throws.
+export async function postEntryCapture(body: { mint: string; callMs: number; key: string; firstTradeMs: number; trades: { t: number; p: number; mc: number | null }[] }): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/internal/entry-capture`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (res.ok) return true;
+    } catch { /* retry once */ }
+    await new Promise((r) => setTimeout(r, 3_000));
+  }
+  return false;
+}

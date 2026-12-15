@@ -204,7 +204,7 @@ export function startNatsMirror(opts: {
   };
 }
 
-function indexOfCrlf(b: Uint8Array): number {
+export function indexOfCrlf(b: Uint8Array): number {
   for (let i = 0; i + 1 < b.length; i++) if (b[i] === 13 && b[i + 1] === 10) return i;
   return -1;
 }

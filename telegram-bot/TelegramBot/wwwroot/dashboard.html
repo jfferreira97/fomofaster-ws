@@ -415,6 +415,19 @@
         .cb-handle:hover { color: var(--accent-2); }
         .cb-meta { font-size: var(--fs-xs); color: var(--text-3); margin-top: 4px; display: flex; gap: 10px; flex-wrap: wrap; }
         .cb-meta .pos { color: var(--green); } .cb-meta .neg { color: var(--red); }
+        .cb-meta2 { margin-top: 2px; }
+        .cb-meta .jump-bad { color: var(--red); }
+        .cb-live { font-size: 10px; padding: 0 5px; border-radius: var(--r-pill); border: 1px solid var(--line-2); color: var(--text-3); }
+        .cb-board.cb-table-mode { display: block; overflow: auto; }
+        .cb-table-wrap table { margin-top: 0; }
+        .cb-table-wrap th[data-k] { cursor: pointer; user-select: none; }
+        .cb-table-wrap th[data-k]:hover { color: var(--text); }
+        .cb-table-wrap td a { color: var(--text); text-decoration: none; font-weight: 550; }
+        .cb-table-wrap td a:hover { color: var(--accent-2); }
+        .cb-table-wrap .dim { color: var(--text-3); }
+        .cb-table-wrap .pos { color: var(--green); } .cb-table-wrap .neg { color: var(--red); }
+        .cb-view { display: inline-flex; gap: 4px; }
+        .cb-view .btn.on { border-color: var(--accent); color: var(--accent-2); }
         .cb-tag { font-size: 10.5px; padding: 1px 6px; border-radius: var(--r-pill); border: 1px solid var(--amber-line); background: var(--amber-soft); color: var(--amber); white-space: nowrap; }
         .cb-card select { margin-top: 6px; width: 100%; height: 30px; padding: 0 28px 0 8px; font-size: 12px; border-radius: 8px; }
         .cb-empty { font-size: var(--fs-xs); color: var(--text-3); text-align: center; padding: 14px 0; }
@@ -884,6 +897,10 @@
                 </select>
                 <input type="text" id="cbSearch" placeholder="search handle..." oninput="renderCategoryBoard()">
                 <label><input type="checkbox" id="cbManualOnly" onchange="renderCategoryBoard()"> Moved by hand only</label>
+                <span class="cb-view">
+                    <button class="btn btn-secondary btn-sm" id="cbViewBoard" onclick="cbSetView('board')">Board</button>
+                    <button class="btn btn-secondary btn-sm" id="cbViewTable" onclick="cbSetView('table')">Table</button>
+                </span>
                 <button class="btn btn-secondary btn-sm" onclick="loadCategoryBoard()">Refresh</button>
                 <button class="btn btn-primary btn-sm" id="cbRunBtn" onclick="runCategorizer()">Re-rate now</button>
                 <div class="cb-status" id="cbStatus"></div>
@@ -3096,6 +3113,78 @@
         function cbEsc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
         function cbPct(v) { return v == null ? '–' : (v >= 0 ? '+' : '') + (v * 100).toFixed(1) + '%'; }
         function cbUsd(v) { return v == null ? '–' : v >= 1e6 ? '$' + (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? '$' + Math.round(v / 1e3) + 'K' : '$' + Math.round(v); }
+        let cbView = 'board';
+        try { if (localStorage.getItem('cbView') === 'table') cbView = 'table'; } catch (e) { }
+        let cbSort = { k: 'edge', dir: -1 };
+        function cbSetView(v) {
+            cbView = v;
+            try { localStorage.setItem('cbView', v); } catch (e) { }
+            renderCategoryBoard();
+        }
+        function cbSortBy(k) {
+            cbSort = cbSort.k === k ? { k, dir: -cbSort.dir } : { k, dir: k === 'handle' || k === 'category' || k === 'platform' ? 1 : -1 };
+            renderCategoryBoard();
+        }
+        // edge lost = what a trader-price buyer would make minus what a follower makes, per call
+        function cbEdgeLost(t) { return t.liveCalls > 0 && t.avgPerCallAtCall != null && t.avgPerCall != null ? t.avgPerCallAtCall - t.avgPerCall : null; }
+        function cbJumpBad(t) { return t.jumpMed >= 0.05 || t.jumpBigShare >= 0.25; }
+        function cbTable(rows) {
+            const live = t => t.liveCalls > 0;
+            const val = {
+                handle: t => t.handle.toLowerCase(),
+                platform: t => t.platform,
+                category: t => cbLabel(t.category),
+                score: t => t.scoreRank,
+                avg: t => t.avgPerCall,
+                atcall: t => live(t) ? t.avgPerCallAtCall : null,
+                edge: t => cbEdgeLost(t),
+                jump: t => live(t) ? t.jumpMed : null,
+                big: t => live(t) ? t.jumpBigShare : null,
+                live: t => live(t) ? t.liveCalls : null,
+                hit2x: t => t.hit2xIn24h,
+                mcap: t => t.medianMcap,
+            }[cbSort.k];
+            // empty values always last, whichever way it is sorted
+            const sorted = rows.slice().sort((a, b) => {
+                const x = val(a), y = val(b);
+                if ((x == null) !== (y == null)) return x == null ? 1 : -1;
+                if (x == null) return a.handle.localeCompare(b.handle);
+                return (x < y ? -1 : x > y ? 1 : 0) * cbSort.dir || a.handle.localeCompare(b.handle);
+            });
+            const cols = [['handle', 'Trader'], ['platform', 'Platform'], ['category', 'Category'], ['score', 'Score'], ['avg', 'Follower avg/call'], ['atcall', 'At-call avg/call'],
+                ['edge', 'Edge lost'], ['jump', 'Jump (median)'], ['big', 'Jumps 10%+'], ['live', 'Live calls'], ['hit2x', '2x rate'], ['mcap', 'Median mcap']];
+            const num = new Set(['score', 'avg', 'atcall', 'edge', 'jump', 'big', 'live', 'hit2x', 'mcap']);
+            const tips = {
+                avg: 'Average follower result per call, after costs (what the rating uses)',
+                atcall: "Average per call if you bought at the trader's own price (not reachable for a follower)",
+                edge: 'At-call minus follower average, in percentage points: how much of the edge a follower cannot get',
+                jump: 'Median move in the 2 s before a follower can buy',
+                big: 'Share of live calls where the price ran 10%+ in those 2 s',
+                live: 'Calls measured live: follower buys 2 s after the call',
+            };
+            const head = cols.map(([k, l]) => `<th data-k="${k}" class="${num.has(k) ? 'r' : ''}" title="${cbEsc(tips[k] || '')}" onclick="cbSortBy('${k}')">${l}${cbSort.k === k ? (cbSort.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('');
+            const dash = '<span class="dim">–</span>';
+            const cls = v => v > 0 ? 'pos' : v < 0 ? 'neg' : '';
+            const body = sorted.map(t => {
+                const url = t.platform === 'Pump' ? 'https://pump.fun/profile/' + encodeURIComponent(t.handle) : 'https://fomo.family/profile/' + encodeURIComponent(t.handle);
+                const lv = live(t), edge = cbEdgeLost(t);
+                return `<tr>
+                    <td class="nw"><a href="${url}" target="_blank" rel="noopener noreferrer">${cbEsc(t.handle)}</a>${t.isManual ? ' <span class="cb-tag">manual</span>' : ''}${t.ratedOnLive ? ' <span class="cb-live" title="Rated only on calls measured live">live</span>' : ''}</td>
+                    <td>${t.platform === 'Pump' ? '💊' : '👀'}</td>
+                    <td class="nw">${cbEsc(cbLabel(t.category))}</td>
+                    <td class="r">${t.scoreRank != null ? t.scoreRank : dash}</td>
+                    <td class="r ${cls(t.avgPerCall)}">${cbPct(t.avgPerCall)}</td>
+                    <td class="r ${lv ? cls(t.avgPerCallAtCall) : ''}">${lv ? cbPct(t.avgPerCallAtCall) : dash}</td>
+                    <td class="r ${edge != null && edge >= 0.05 ? 'neg' : ''}">${edge != null ? (edge >= 0 ? '+' : '') + (edge * 100).toFixed(1) + ' pts' : dash}</td>
+                    <td class="r ${lv && t.jumpMed >= 0.05 ? 'neg' : ''}">${lv ? cbPct(t.jumpMed) : dash}</td>
+                    <td class="r ${lv && t.jumpBigShare >= 0.25 ? 'neg' : ''}">${lv && t.jumpBigShare != null ? Math.round(t.jumpBigShare * 100) + '%' : dash}</td>
+                    <td class="r">${lv ? t.liveCalls : dash}</td>
+                    <td class="r">${t.hit2xIn24h != null ? Math.round(t.hit2xIn24h * 100) + '%' : dash}</td>
+                    <td class="r">${cbUsd(t.medianMcap)}</td>
+                </tr>`;
+            }).join('');
+            return `<div class="cb-table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${body || '<tr><td colspan="12" class="dim">No traders match.</td></tr>'}</tbody></table></div>`;
+        }
         function cbLabel(id) { const c = cbData.categories.find(x => x.id === id); return c ? c.emoji + ' ' + c.label : id; }
 
         function renderCategoryBoard() {
@@ -3105,6 +3194,10 @@
             const manualOnly = document.getElementById('cbManualOnly').checked;
             const shown = cbData.traders.filter(t => (!platform || t.platform === platform) && (!q || t.handle.toLowerCase().includes(q)) && (!manualOnly || t.isManual));
             const board = document.getElementById('cbBoard');
+            document.getElementById('cbViewBoard').classList.toggle('on', cbView === 'board');
+            document.getElementById('cbViewTable').classList.toggle('on', cbView === 'table');
+            board.classList.toggle('cb-table-mode', cbView === 'table');
+            if (cbView === 'table') { board.innerHTML = cbTable(shown); return; }
             board.innerHTML = cbData.categories.map(c => {
                 // best first: the composite score the categorizer ranks by; unrated ones by handle
                 const members = shown.filter(t => t.category === c.id).sort((a, b) => (b.score ?? -99) - (a.score ?? -99) || a.handle.localeCompare(b.handle));
@@ -3152,11 +3245,15 @@
                     <a class="cb-handle" href="${url}" target="_blank" rel="noopener noreferrer" draggable="false">${cbEsc(t.handle)}</a>
                     ${t.isManual ? '<span class="cb-tag">manual</span>' : ''}</div>
                 <div class="cb-meta">
-                    <span title="0-100 score: rank among rated traders">${t.scoreRank != null ? 'score ' + t.scoreRank : 'unrated'}</span>
+                    <span title="0-100 score: rank among rated traders">${t.scoreRank != null ? 'score ' + t.scoreRank : 'unrated'}${t.ratedOnLive ? ' <span class="cb-live" title="Rated only on calls measured live">live</span>' : ''}</span>
                     <span class="${t.avgPerCall > 0 ? 'pos' : t.avgPerCall < 0 ? 'neg' : ''}" title="Average follower result per alert, after costs">${cbPct(t.avgPerCall)}</span>
                     <span title="Share of calls that hit 2x within 24h">2x ${t.hit2xIn24h != null ? Math.round(t.hit2xIn24h * 100) + '%' : '–'}</span>
                     <span title="Typical market cap at the call">${cbUsd(t.medianMcap)}</span>
-                </div>
+                </div>${t.liveCalls > 0 ? `<div class="cb-meta cb-meta2">
+                    <span title="calls measured live: follower buys 2 s after the call">live ${t.liveCalls}</span>
+                    ${t.jumpMed != null ? `<span class="${cbJumpBad(t) ? 'jump-bad' : ''}" title="median move in the 2 s before a follower can buy; ${Math.round((t.jumpBigShare ?? 0) * 100)}% of calls ran 10%+">jump ${cbPct(t.jumpMed)}</span>` : ''}
+                    ${t.avgPerCallAtCall != null ? `<span title="average per call if you bought at the trader's own price — not reachable for a follower">at call ${cbPct(t.avgPerCallAtCall)}</span>` : ''}
+                </div>` : ''}
                 <select aria-label="Move ${cbEsc(t.handle)}">${opts}</select>
             </div>`;
         }

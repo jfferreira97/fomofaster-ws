@@ -11,10 +11,13 @@ namespace TelegramBot.Services;
 // daily) from the last 30 days of their posts, replayed as a follower would have traded them:
 //   1. collect  - each trader's first thesis / first buy (FOMO) and first callout (pump.fun) per
 //                 token becomes a pending CallOutcome
-//   2. replay   - once a post is 24h old, fetch its 1m candles and store the follower result
-//                 (done once per post, so after the first run only a day's worth is fetched)
+//   2. replay   - once a post is 24h old, fetch its candles and store the follower result: bought 2 s after the post at the
+//                 last price in the live trade capture of that call (EntryCapture, 1-second resolution) when there is one, else
+//                 at the open of the first 1-minute candle; the same exits from the price at the post are stored beside it.
+//                 Done once per post, so after the first run only a day's worth is fetched.
 //   3. rate     - TraderRatingCalculator over the window; pump traders are rated on callouts,
-//                 FOMO traders on theses when they have enough, otherwise on first buys
+//                 FOMO traders on theses when they have enough, otherwise on first buys; a trader with enough
+//                 1-second-entry calls is rated on those only
 // Traders an admin moved by hand (Trader.IsManuallyRecategorized) keep their category; only
 // their TraderRating (what the numbers say) is refreshed.
 public class TraderCategorizerService : BackgroundService
@@ -138,6 +141,7 @@ public class TraderCategorizerService : BackgroundService
         var categoryFollowsAdded = await scope.ServiceProvider.GetRequiredService<ITraderService>().SyncCategoryFollowsAsync();
 
         await db.CallOutcomes.Where(c => c.CalledAt < started.AddDays(-60)).ExecuteDeleteAsync(ct);
+        await db.EntryCaptures.Where(c => c.CapturedAt < started.AddDays(-60)).ExecuteDeleteAsync(ct);
 
         var result = $"{added} new posts, {replayed} replayed ({noData} without price data), {rated} traders rated, {moved} changed category, {categoryFollowsAdded} follows added from followed categories, {(DateTime.UtcNow - started).TotalMinutes:0} min";
         _logger.LogInformation("Trader categorizer: {Result}", result);
@@ -184,7 +188,7 @@ public class TraderCategorizerService : BackgroundService
             select ActorHandle as Handle, 'callout' as Type, CoinMint as TokenAddress, ChainId as NetworkId, Symbol as Ticker,
                    coalesce(json_extract(RawJson,'$.createdAt'), CreatedAt) as At,
                    cast(json_extract(RawJson,'$.callout.calloutPrice') as real) as Price,
-                   cast(json_extract(RawJson,'$.callout.calledOutAtMcap') as real) as MarketCap,
+                   cast(coalesce(json_extract(RawJson,'$.callout.calledOutAtMcap'), json_extract(RawJson,'$.marketCap')) as real) as MarketCap,
                    null as Usd
             from PumpEvents
             where Kind = 'callout' and json_extract(RawJson,'$.callout.quotedCalloutId') is null and ReceivedAt >= {since}").ToListAsync(ct);
@@ -267,6 +271,19 @@ public class TraderCategorizerService : BackgroundService
 
     // ---------- 3. replay pending posts whose 24h is complete ----------
 
+    // A capture's points as 1-second bars; null when its JSON is unusable.
+    private static FinePage? ParseCapture(EntryCapture cap)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(cap.PathJson);
+            var pts = doc.RootElement.GetProperty("pts").EnumerateArray()
+                .Select(e => (T: e[0].GetInt64(), P: e[1].GetDouble())).ToList();
+            return FinePage.FromPoints(cap.CallMs, pts);
+        }
+        catch { return null; }
+    }
+
     // FOMO traders with enough replayed theses in the rating window to be rated on them.
     private static async Task<HashSet<int>> ThesisRatedTradersAsync(AppDbContext db, DateTime now, CancellationToken ct)
     {
@@ -291,6 +308,21 @@ public class TraderCategorizerService : BackgroundService
                          || (c.Status == CallOutcomeStatus.Ok && c.EvQuick == null && c.CalledAt >= windowStart && c.CalledAt <= cutoff))
                 .ToListAsync(ct))
             .Where(include).ToList();
+
+        // live trade captures (EntryCapture) near these calls: the 1-second path a follower's entry is measured on
+        var captures = new Dictionary<string, List<(long CallMs, FinePage? Page)>>();
+        if (pending.Count > 0)
+        {
+            var lo = new DateTimeOffset(DateTime.SpecifyKind(pending.Min(c => c.CalledAt), DateTimeKind.Utc)).ToUnixTimeMilliseconds() - 3000;
+            var hi = new DateTimeOffset(DateTime.SpecifyKind(pending.Max(c => c.CalledAt), DateTimeKind.Utc)).ToUnixTimeMilliseconds() + 3000;
+            var mints = pending.Select(c => c.TokenAddress).ToHashSet();
+            foreach (var cap in await db.EntryCaptures.AsNoTracking().Where(e => e.CallMs >= lo && e.CallMs <= hi).ToListAsync(ct))
+            {
+                if (!mints.Contains(cap.Mint)) continue;
+                if (!captures.TryGetValue(cap.Mint, out var list)) captures[cap.Mint] = list = new();
+                list.Add((cap.CallMs, ParseCapture(cap)));
+            }
+        }
 
         // one candle fetch per token per day: posts within 24h of the group's first share it
         var groups = new List<List<CallOutcome>>();
@@ -321,7 +353,13 @@ public class TraderCategorizerService : BackgroundService
             foreach (var c in g)
             {
                 var t = new DateTimeOffset(DateTime.SpecifyKind(c.CalledAt, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
-                var r = bars is { Count: > 0 } ? FollowerReplay.Simulate(bars, t) : null;
+                FinePage? fine = null;
+                if (captures.TryGetValue(c.TokenAddress, out var caps))
+                    fine = caps.Where(x => Math.Abs(x.CallMs - t) <= 3000 && x.Page != null).OrderBy(x => Math.Abs(x.CallMs - t)).Select(x => x.Page).FirstOrDefault();
+                // the call's own price for the at-call view: FOMO carries it; a pump.fun callout carries its mcap (pump.fun coins have a 1B supply,
+                // and only pump.fun coins have a capture)
+                var callPrice = c.CallPrice ?? (fine != null && c.McapAtCall > 0 ? c.McapAtCall / 1e9 : null);
+                var r = bars is { Count: > 0 } ? FollowerReplay.Simulate(bars, t, fine, callPrice) : null;
                 var source = r != null ? "candles" : null;
                 if (r == null && tape != null && FollowerReplay.TapeBars(tape, t) is { } tb)
                 {
@@ -349,12 +387,19 @@ public class TraderCategorizerService : BackgroundService
                 {
                     c.Status = CallOutcomeStatus.Ok;
                     c.Source = source;
-                    c.EntryVsCall = c.CallPrice > 0 ? r.EntryPrice / c.CallPrice.Value - 1 : null;
+                    c.EntryMode = r.EntryMode;   // 1s = entered on a live capture, 1m = on candles (or the tape)
+                    c.PriceAtCall = r.PriceAtCall;
+                    c.FollowGap = r.PriceAtCall > 0 ? r.EntryPrice / r.PriceAtCall.Value - 1 : null;
+                    c.EntryVsCall = c.CallPrice > 0 ? r.EntryPrice / c.CallPrice.Value - 1
+                        : r.PriceAtCall > 0 ? r.EntryPrice / r.PriceAtCall.Value - 1 : null;
+                    var a = r.AtCall;   // the same exits from the trader's price (1-second data only)
+                    c.EvScalpAtCall = a?.EvScalp; c.EvFlipAtCall = a?.EvFlip; c.EvRunnerAtCall = a?.EvRunner;
+                    c.EvQuickAtCall = a?.EvQuick; c.Pk1hAtCall = a?.Pk1h;
                     c.R1h = r.R1h; c.R24h = r.R24h; c.Pk15m = r.Pk15m; c.Pk1h = r.Pk1h; c.Pk24h = r.Pk24h;
                     c.MinutesToPeak = r.MinutesToPeak; c.Sl30 = r.Sl30;
                     c.EvQuick = r.EvQuick; c.EvScalp = r.EvScalp; c.EvFlip = r.EvFlip; c.EvRunner = r.EvRunner;
                     if (c.McapAtCall == null && feed.Supply.TryGetValue((c.NetworkId, c.TokenAddress), out var supply))
-                        c.McapAtCall = supply * r.EntryPrice;
+                        c.McapAtCall = supply * (r.PriceAtCall ?? r.EntryPrice);
                     c.EvaluatedAt = DateTime.UtcNow;
                     replayed++;
                 }

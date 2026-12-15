@@ -1,9 +1,12 @@
 namespace TelegramBot.Models;
 
 // One trader's first post on one token (a FOMO thesis, a FOMO buy, or a pump.fun callout),
-// replayed as a follower who acted on the alert: entry at the open of the first 1-minute candle
-// after the post, then what the price did over the next 24h. Written once the 24h have passed
-// and never recomputed, so TraderCategorizerService only fetches candles for new calls.
+// replayed as a follower who acted on the alert, then what the price did over the next 24h.
+// Entry (EntryMode "1s"): the last traded price 2 s after the call, from a live capture of the coin's trades (EntryCapture), since
+// big callers buy and post in the same second and the price jumps right after. Without a capture: the open of the first 1-minute
+// candle after the post ("1m"). The Ev*/Pk*/R* fields are always the follower view; the *AtCall fields repeat the main exits from
+// the price at the call second, to compare what the trader got with what a follower got (captures that heard the call second only).
+// Written once the 24h have passed and never recomputed.
 public class CallOutcome
 {
     public int Id { get; set; }
@@ -37,6 +40,15 @@ public class CallOutcome
     public double? EvScalp { get; set; }                 // +50% / -30% / out by 1h, after costs
     public double? EvFlip { get; set; }                  // 2x / -30% / out by 4h
     public double? EvRunner { get; set; }                // 3x / -40% / out by 24h
+
+    public string? EntryMode { get; set; }               // 1s | 1m: which entry rule produced the fields above; null = not yet checked for 1s data
+    public double? PriceAtCall { get; set; }             // last traded price at the call second (1s data)
+    public double? FollowGap { get; set; }               // entry / PriceAtCall - 1: how far it moved in the 2 s
+    public double? EvScalpAtCall { get; set; }           // the same exits, entered at PriceAtCall (the trader view)
+    public double? EvFlipAtCall { get; set; }
+    public double? EvRunnerAtCall { get; set; }
+    public double? EvQuickAtCall { get; set; }
+    public double? Pk1hAtCall { get; set; }
 }
 
 public static class CallOutcomeStatus
