@@ -174,8 +174,8 @@ async function alertWorthy(s) {
   const aff = affiliated(s); if (aff) { s.affiliated = aff; return false; }
   if (!(s.start.mc > 0) || s.start.mc > 20e6) return false;
   // a follow / reply / mention / repost of an old, established project's account is not trench news ($BMT followed, then replied to, 2026-12-15)
-  // nor is a coin from the same day: mostly tweet launches, minted off the post itself (owner 2026-12-15)
-  if (s.start.ageMin != null && s.start.ageMin < 1440) { s.affiliated = 'launched ' + (s.start.ageMin < 60 ? Math.round(s.start.ageMin) + ' min' : Math.round(s.start.ageMin / 60) + ' h') + ' before (same-day coin)'; return false; }
+  // nor is a coin under 3 h old: mostly tweet launches, minted off the post itself (owner 2026-12-15, first 24 h, then 3 h)
+  if (s.start.ageMin != null && s.start.ageMin < 180) { s.affiliated = 'launched ' + (s.start.ageMin < 60 ? Math.round(s.start.ageMin) + ' min' : Math.round(s.start.ageMin / 60) + ' h') + ' before (under 3 h old)'; return false; }
   if (['follow', 'reply', 'mention', 'quote', 'retweet'].includes(s.how) && s.start.ageMin > 180 * 1440 && s.start.mc > 3e6) { s.affiliated = 'established project (' + Math.round(s.start.ageMin / 1440) + ' days old)'; return false; }
   const f = await followersOf(s.who);
   s.followers = f;
