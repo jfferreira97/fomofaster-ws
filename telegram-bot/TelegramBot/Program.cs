@@ -84,6 +84,8 @@ builder.Services.AddSingleton<SolPriceService>(); // SOL/USD, stored on each pay
 builder.Services.AddHttpClient(SolPriceService.HttpClientName);
 builder.Services.AddSingleton<PaymentPollerService>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<PaymentPollerService>()); // Solana payment polling + subscription expiry
+builder.Services.AddSingleton<TrendingTunerService>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<TrendingTunerService>()); // which traders count towards TRENDING (daily) and how many it takes (weekly)
 builder.Services.AddSingleton<ConfluenceService>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<ConfluenceService>()); // Multi-trader confluence -> TRENDING alerts
 builder.Services.AddSingleton<StreamflowLockService>();

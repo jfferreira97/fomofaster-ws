@@ -21,6 +21,8 @@ public record ConfluenceTradeEvent(
 /// acting on the same token within a (rolling) time window, and broadcasts a TRENDING
 /// alert to ALL users. The whole point is spotting pockets of attention on a token
 /// across BOTH apps at once, so the two signal types share one counter, not two.
+/// Only traders who still hold count (a sell takes them back out), and the ones TrendingTunerService
+/// grades worst do not count at all.
 /// Consumes events from an in-memory channel so the notification hot path only pays
 /// for a non-blocking enqueue. All window state lives in memory; rebuilt from
 /// WsEvents (FOMO buys only) on startup — see the gap noted on ProcessEventAsync.
@@ -53,6 +55,7 @@ public class ConfluenceService : BackgroundService
         // Keyed by "{Platform}|{Handle}" — a FOMO trader and a Pump trader sharing a
         // handle string are different people and must count as two distinct entries.
         public Dictionary<string, TraderPosition> Traders = new(StringComparer.OrdinalIgnoreCase);
+        public int HoldingCount => Traders.Values.Count(p => !p.Sold);
         public int AlertedTraderCount;  // 0 = never alerted; re-alert when distinct count exceeds this
         public DateTime LastAlertAt;
         public bool PendingRealert;     // re-alert due but debounced; housekeeping fires it
@@ -76,6 +79,7 @@ public class ConfluenceService : BackgroundService
 
     private readonly ITelegramService _telegramService;
     private readonly AppConfigService _appConfig;
+    private readonly TrendingTunerService _tuner;
     private readonly IServiceProvider _serviceProvider;
     private readonly ILogger<ConfluenceService> _logger;
 
@@ -85,11 +89,13 @@ public class ConfluenceService : BackgroundService
     public ConfluenceService(
         ITelegramService telegramService,
         AppConfigService appConfig,
+        TrendingTunerService tuner,
         IServiceProvider serviceProvider,
         ILogger<ConfluenceService> logger)
     {
         _telegramService = telegramService;
         _appConfig = appConfig;
+        _tuner = tuner;
         _serviceProvider = serviceProvider;
         _logger = logger;
     }
@@ -155,6 +161,7 @@ public class ConfluenceService : BackgroundService
     {
         try
         {
+            await _tuner.Loaded.WaitAsync(TimeSpan.FromSeconds(30), ct);
             await RebuildStateAsync(ct);
         }
         catch (Exception ex)
@@ -210,11 +217,13 @@ public class ConfluenceService : BackgroundService
 
         if (isSell)
         {
-            // Sells never extend the window; they only flip the trader's bubble to red.
+            // Sells never extend the window; the trader turns red and stops counting until they buy again.
             if (window != null && window.Traders.TryGetValue(traderKey, out var seller))
                 seller.Sold = true;
             return;
         }
+
+        if (!_tuner.Counts(evt.Platform, evt.Trader)) return;
 
         if (window == null)
         {
@@ -270,6 +279,7 @@ public class ConfluenceService : BackgroundService
             // history for Pump traders the way we do for FOMO's actual buy events.
             position.TotalUsd = evt.UsdAmount;
             position.BuyCount++;
+            position.Sold = false; // calling it out again after a sell counts as in again
         }
         else
         {
@@ -289,7 +299,7 @@ public class ConfluenceService : BackgroundService
 
     private async Task MaybeAlertAsync(TokenWindow window, ConfluenceConfig config, DateTime now, CancellationToken ct)
     {
-        var count = window.Traders.Count;
+        var count = window.HoldingCount;
         if (count < config.MinTraders || count <= window.AlertedTraderCount)
             return;
 
@@ -318,12 +328,12 @@ public class ConfluenceService : BackgroundService
         var header = $"🔥 {ticker} is TRENDING ({count} traders){mcPart}";
 
         var entries = positions
-            .OrderByDescending(p => p.TotalUsd)
+            .OrderBy(p => p.Sold)   // the ones the header counts first, then who already sold
+            .ThenByDescending(p => p.TotalUsd)
             .Select(p =>
             {
-                // Pump callouts have no sell concept — 💊 marks them distinctly;
-                // FOMO positions keep the buy/sell bubble.
-                var bubble = p.IsCallout ? "💊" : (p.Sold ? "🔴" : "🟢");
+                // 💊 marks a pump.fun callout; whoever sold is red, however they came in.
+                var bubble = p.Sold ? "🔴" : p.IsCallout ? "💊" : "🟢";
                 var entryPart = "";
                 // Never for callouts — no real avg-entry data to back it up (see ProcessEventAsync).
                 if (!p.IsCallout && p.McWeight > 0)

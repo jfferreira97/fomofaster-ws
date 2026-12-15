@@ -22,6 +22,8 @@ public class AppConfigService
         ["ConfluenceRolloverEnabled"]          = "true",
         ["ConfluenceRolloverSteps"]            = "15,15",
         ["ConfluenceRealertDebounceSeconds"]   = "60",
+        [TrendingTunerService.EnabledKey]      = "true",
+        [TrendingTunerService.TargetKey]       = "25",
         ["TraderCategorizerIntervalHours"]     = "24",
         ["FomoRealizedPnlStartDate"]           = "2026-08-01",
         // Rollout switch for pump transactions: off | owner (canary: a sample goes to PumpTradeCanaryChatId only) | on (everyone who follows the trader and has the setting on)
@@ -95,6 +97,8 @@ public class AppConfigService
                         "ConfluenceWindowMinutes"          => "Initial confluence window length in minutes",
                         "ConfluenceRolloverEnabled"        => "If true, each NEW trader buying extends the window (sells never extend)",
                         "ConfluenceRolloverSteps"          => "Comma-separated extension minutes per new trader after the first (last value repeats). Empty = extend by full window length",
+                        TrendingTunerService.EnabledKey    => "If true, the worst-graded traders do not count towards TRENDING (updated daily) and ConfluenceMinTraders is set weekly to send about TrendingTargetPerDay alerts",
+                        TrendingTunerService.TargetKey     => "TRENDING alerts a day the weekly threshold aims for (an average: busy days send more)",
                         "ConfluenceRealertDebounceSeconds" => "Minimum seconds between re-alerts for the same token",
                         "FomoRealizedPnlStartDate"         => "FOMO traders' PnL counts only their trades from this date (yyyy-MM-dd), or from when they were added if later. Applied on the next re-rate",
                         "PumpTradeAlerts"                  => "Pump transactions rollout: off | owner (canary sample to PumpTradeCanaryChatId only) | on (all followers with the setting enabled)",
