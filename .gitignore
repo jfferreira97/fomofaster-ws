@@ -29,3 +29,9 @@ telegram-bot/TelegramBot/Intel/trader-intel.json
 # pump sidecar runtime logs (latency trail, followed traders' trades)
 pump-ws-sidecar/logs/
 candle-profile/
+
+# X Major Interaction sidecar: its data (handles, alerts, Axiom lists), secrets and deps stay on the box
+xmajor-sidecar/node_modules/
+xmajor-sidecar/data/
+xmajor-sidecar/.env
+xmajor-sidecar/*.log

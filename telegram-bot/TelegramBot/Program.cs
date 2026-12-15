@@ -82,6 +82,7 @@ builder.Services.AddHostedService<TelegramBotPollingService>(); // primary bot, 
 builder.Services.AddHostedService<DeprecatedTelegramBotPollingService>(); // distinct type so the host doesn't collapse it with the primary registration above
 builder.Services.AddSingleton<SolPriceService>(); // SOL/USD, stored on each payment when it is confirmed
 builder.Services.AddHttpClient(SolPriceService.HttpClientName);
+builder.Services.AddHttpClient(TelegramBot.Controllers.XMajorController.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(25)).RemoveAllLoggers();
 builder.Services.AddSingleton<PaymentPollerService>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<PaymentPollerService>()); // Solana payment polling + subscription expiry
 builder.Services.AddSingleton<TrendingTunerService>();

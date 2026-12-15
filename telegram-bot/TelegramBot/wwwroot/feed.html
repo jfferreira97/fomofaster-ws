@@ -298,6 +298,83 @@ a.nm:hover{text-decoration:underline}
 .xc .xt{margin-left:auto;padding-left:8px;font:500 11px var(--mono);color:var(--fa);white-space:nowrap}
 .xc .xb{margin-top:6px;font-size:13px;line-height:1.45;color:#c9d0dc;white-space:pre-wrap;word-break:break-word;display:-webkit-box;-webkit-line-clamp:7;-webkit-box-orient:vertical;overflow:hidden}
 .xc .xm{display:block;width:100%;max-height:220px;margin-top:8px;border-radius:8px;object-fit:cover}
+
+/* ---------- X Major Interaction tab (feature flag): big X accounts touching a coin, each with a copy of the post drawn the way X
+   draws it (the card from the dead-narrative dashboard, its classes prefixed tw- so they stay apart from the hover above) ---------- */
+body.xm #filters,body.xm .banner{display:none!important}
+.r.xmr{--c:#6ab3f3}
+.r.xmr.more.x .dsk .c-tx .q{visibility:visible}
+.r.xmr .dsk .c-tx .q b{color:var(--tx);font-weight:600}
+.r.xmr .c-am .pos{opacity:.7}
+.xmd{max-width:560px}
+.xmd .xmline{display:none;margin-bottom:8px;font-size:13px;color:#aab3c2}
+.xmd .xmline b{color:var(--tx);font-weight:600}
+.xmd .xmwhy{margin-bottom:8px;font-size:12px;line-height:1.45;color:var(--mu);overflow-wrap:anywhere}
+.xmd .xmwhy a{color:var(--c);text-decoration:none} .xmd .xmwhy a:hover{text-decoration:underline}
+.xmcard{border:1px solid #425464;border-radius:13px;overflow:hidden;background:#15202B;cursor:auto}
+.xmacts{display:flex;justify-content:flex-end;gap:6px;margin-top:8px}
+.xmb{height:24px;padding:0 9px;border-radius:6px;border:1px solid var(--line2);background:var(--p);font:600 11.5px var(--sans);color:var(--mu)}
+.xmb:hover{color:var(--tx)}
+.xmb.del{color:var(--sell);border-color:rgba(240,80,110,.3)}
+.xmb[disabled]{opacity:.5;cursor:default}
+.xmhid{padding:10px 14px;font-size:12px;color:var(--fa)}
+.xmhid button{margin:2px 4px 0 0;padding:1px 7px;border:1px solid var(--line2);border-radius:5px;font:500 11.5px var(--mono);color:var(--mu)}
+.xmhid button:hover{color:var(--tx)}
+@media (max-width:759px){.xmd .xmline{display:flex}.r.xmr .dsk .c-tk .ch,.r.xmr .dsk .c-tk .cp{display:none}}   /* narrow: the ticker keeps the line, chain and copy go under it */
+.xmd .xmline{align-items:center;gap:7px;flex-wrap:wrap}
+.xmd .xmline .ch{font:600 9.5px/1 var(--mono);letter-spacing:.05em;color:var(--mu);padding:3px 5px;border:1px solid var(--line2);border-radius:4px}
+.twc{background:#15202B;padding-bottom:12px;color:#fff;font-family:"IBM Plex Sans",Geist,var(--sans)}
+.twc a{color:inherit;text-decoration:none}
+.twh{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:12px 16px 0}
+.twh.pr{padding-top:0;margin-top:12px}
+.twwho{display:flex;align-items:center;gap:8px;min-width:0}
+.twav{flex:none;width:48px;height:48px;border-radius:50%;object-fit:cover;background:#2a3744}
+.twnm{display:flex;align-items:center;gap:4px;max-width:330px;margin-bottom:-2px;font-size:16px;font-weight:600;line-height:24px}
+.twnm a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.twbadge{flex:none;display:inline-flex;color:#6CC9FB}
+.twhd{display:block;max-width:330px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:400 15px/22.5px "IBM Plex Sans",Geist,sans-serif;color:#8B98A6}
+.twnm a:hover,a.twhd:hover,.twt a:hover,.twrep a:hover{text-decoration:underline}
+.twr{flex:none;display:flex;flex-direction:column;align-items:flex-end;margin-top:-5px;color:#fff}
+.twage{font-size:14px;font-weight:600;color:#8B98A6;white-space:nowrap}
+.twmeta{display:flex;justify-content:space-between;align-items:center;gap:4px 16px;padding:8px 16px;font-size:14px;color:#8B98A6;white-space:nowrap}
+.twmeta span,.twjoin{display:inline-flex;align-items:center;gap:4px}
+.twmeta b,.twff b{color:#fff;font-weight:700}
+.twdiv{margin:0 16px;height:1px;background:#425464}
+.twrt{padding:10px 16px 0;font-size:13px;font-weight:700;color:#8B98A6;display:flex;align-items:center;gap:6px}
+.twrep{padding:8px 16px 0;font-size:15px;color:#8B98A6}
+.twt{padding:8px 16px;font-size:16px;line-height:23px;white-space:pre-wrap;overflow-wrap:anywhere}
+.twt a,.twrep a,.twbio a,.twl{color:#6CC9FB!important}
+.twmedia{display:grid;gap:2px;margin:4px 16px 8px;border:1px solid #425464;border-radius:12px;overflow:hidden}
+.twmedia.n2,.twmedia.n3,.twmedia.n4{grid-template-columns:1fr 1fr}
+.twmedia>span{position:relative;display:block;background:#0f1419}
+.twmedia img{display:block;width:100%;max-height:340px;object-fit:cover}
+.twmedia.n2 img,.twmedia.n3 img,.twmedia.n4 img{aspect-ratio:1}
+.twplay{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:40px;height:40px;border:2px solid #fff;border-radius:50%;background:#1d9bf0;display:grid;place-items:center;color:#fff}
+.twq{display:block;margin:4px 16px 8px;padding:10px 12px;border:1px solid #425464;border-radius:12px}
+.twq:hover{background:#ffffff08}
+.twqh{display:flex;align-items:center;gap:4px;min-width:0;font-size:14px;white-space:nowrap}
+.twqh img{flex:none;width:20px;height:20px;border-radius:50%;background:#2a3744}
+.twqh b{font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.twqh span{color:#8B98A6;overflow:hidden;text-overflow:ellipsis}
+.twq .twt{padding:4px 0 0;font-size:15px;line-height:20px}
+.twc>.twt.clip{display:-webkit-box;-webkit-line-clamp:9;-webkit-box-orient:vertical;overflow:hidden;padding-bottom:0}
+.twmore{display:block;margin:2px 16px 8px;font-size:15px;color:#6CC9FB;cursor:pointer}
+.twmore:hover{text-decoration:underline}
+.twq .twmedia{margin:8px 0 0}
+.twfoot{display:flex;justify-content:space-between;align-items:center;gap:8px;height:44px;margin-top:-6px;padding:0 16px}
+.twtime{font-size:15px;color:#8B98A6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.twcnt{display:flex;gap:12px}
+.twn{display:inline-flex;align-items:center;gap:4px;font-size:14px;font-weight:600;color:#8B98A6;white-space:nowrap}
+.twstats{display:flex;justify-content:space-between;align-items:center;height:44px;padding:0 16px}
+.twlike{color:#E2387E;display:inline-flex}.twrtc{color:#00BA7C;display:inline-flex}.twreply{color:#40AAE4;display:inline-flex}
+.twbtn{display:flex;align-items:center;justify-content:center;height:32px;margin:0 16px;border:1px solid #5b6075;border-radius:999px;font-size:14px;font-weight:700;color:#6CC9FB!important;transition:background-color .2s}
+.twbtn:hover{background:#6CC9FB1a}
+.twban{height:110px;background:#5b60751a;overflow:hidden}
+.twban img{display:block;width:100%;height:100%;object-fit:cover}
+.twbio{margin-top:12px;padding:0 16px;font-size:15px;line-height:20px;color:#c7ccd1;white-space:pre-wrap;overflow-wrap:anywhere}
+.twjoin{margin-top:10px;padding:0 16px;font-size:15px;color:#8B98A6}
+.twff{display:flex;gap:16px;margin:8px 0 10px;padding:0 16px;font-size:15px;color:#8B98A6}
+@media(max-width:440px){.twnm,.twhd{max-width:200px}.twt{font-size:15px;line-height:21px}}
 .xc .xs{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:7px;font:500 11px var(--mono);color:var(--fa)}
 
 .empty{padding:40px 24px;text-align:center;color:var(--mu);font-size:13px;line-height:1.6}
@@ -1200,13 +1277,14 @@ a.nm:hover{text-decoration:underline}
   function renderTabs() {
     const box = $('tabs'); box.replaceChildren();
     for (const [id, label] of TABS) {
-      const n = all.filter((a) => pass(a) && inTab(a, id)).length;
+      const n = id === 'xmajor' ? (st.xm?.alerts.length || 0) : all.filter((a) => pass(a) && inTab(a, id)).length;
       const b = el('button', 'tab' + (id === st.tab ? ' on' : ''), label); b.append(el('span', 'n', String(n))); if (TAB_TIP[id]) b.title = TAB_TIP[id];
       b.addEventListener('click', () => { st.tab = id; track('tab:' + id); renderTabs(); rerender(); }); box.append(b);
     }
   }
   const rows = () => list.querySelectorAll('.r');
   function toggleEmpty() {
+    if (st.tab === 'xmajor') return;
     const has = rows().length > 0;
     let e = list.querySelector('.empty');
     if (has && e) e.remove();
@@ -1220,6 +1298,10 @@ a.nm:hover{text-decoration:underline}
     }
   }
   function rerender(keepPlace) {
+    document.body.classList.toggle('xm', st.tab === 'xmajor');
+    const hd = document.querySelectorAll('.thead span'), lab = st.tab === 'xmajor' ? ['Age', 'Account', 'Token', 'Interaction', matchMedia('(max-width:759px)').matches ? 'Fol.' : 'Followers', 'MC'] : ['Age', 'Trader', 'Token', 'Call/Thesis', 'Amount', 'MC'];
+    hd.forEach((h, i) => { h.textContent = lab[i]; });
+    if (st.tab === 'xmajor') { list.scrollTop = 0; xmRender(); return; }
     const top0 = list.scrollTop, lt = list.getBoundingClientRect().top; let anchor = null, off = 0;
     if (keepPlace && top0 > 4) for (const r of rows()) { const b = r.getBoundingClientRect(); if (b.bottom > lt + 1) { anchor = r; off = b.top - lt; break; } }
     list.replaceChildren();
@@ -1253,6 +1335,183 @@ a.nm:hover{text-decoration:underline}
   }
   setInterval(() => list.querySelectorAll('.ago').forEach((x) => { x.textContent = ago(+x.dataset.ts); }), 1000);
   setInterval(() => list.querySelectorAll('.tage .n').forEach((x) => { x.textContent = span(Date.now() - +x.parentNode.dataset.born); }), 30000);
+
+  /* ---------- X Major Interaction tab (feature flag) ---------- */
+  // Big X accounts touching a coin that already trades: a repost, a reply, a quote, a post or a follow. Only for users the backend
+  // flags (everyone else gets a 404 and no tab). The last week comes from /api/manage/xmajor; each alert carries a copy of the
+  // post (or the profile, for a follow) taken when it went out, drawn the way X draws it. Anyone with the tab can hide an account
+  // from their own tab; the owner can also remove it for everyone, which stops tracking it at the source.
+  const xesc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const xsafe = (u) => (/^https?:\/\//i.test(u || '') ? xesc(u) : '');
+  const xsvg = (d, s) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const XI = {
+    cal: (s) => xsvg('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>', s),
+    eye: (s) => xsvg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', s),
+    rt: (s) => xsvg('<path d="M4 11V9a3 3 0 0 1 3-3h12M16 3l3 3-3 3M20 13v2a3 3 0 0 1-3 3H5M8 21l-3-3 3-3"/>', s),
+    x: (s) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="currentColor"><path d="M18.2 2.5h3.3l-7.2 8.2 8.5 11.2h-6.7l-5.2-6.8-6 6.8H1.7l7.7-8.8L1.3 2.5h6.8l4.7 6.2zm-1.2 17.4h1.8L7 4.4H5z"/></svg>`,
+    bm: (s) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="currentColor"><path d="M6 2.5h12a1.5 1.5 0 0 1 1.5 1.5v17.5L12 16.8l-7.5 4.7V4A1.5 1.5 0 0 1 6 2.5z"/></svg>`,
+    heart: (s) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.6-4.6-9.6-9.3C.9 8.2 3.3 4.3 7 4.3c2.1 0 3.7 1.1 5 2.9 1.3-1.8 2.9-2.9 5-2.9 3.7 0 6.1 3.9 4.6 7.4C19.6 16.4 12 21 12 21z"/></svg>`,
+    reply: (s) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3c5 0 9 3.6 9 8s-4 8-9 8c-1.2 0-2.3-.2-3.4-.5L4 20l1.2-3.8C3.8 14.8 3 13 3 11c0-4.4 4-8 9-8z"/></svg>`,
+    badge: (s) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24"><path fill="currentColor" d="M12 1.5l2.6 1.9 3.2-.1 1 3 2.6 1.9-1 3.1 1 3-2.6 1.9-1 3.1-3.2-.1L12 22.5l-2.6-1.9-3.2.1-1-3.1L2.6 15.7l1-3-1-3.1L5.2 7.7l1-3 3.2.1z"/><path d="M7.6 12.3l3 3 5.8-6.1" fill="none" stroke="#15202B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+    play: (s) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l10.5-6.5z"/></svg>`,
+  };
+  const kfmt = (n) => n == null ? '—' : n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace(/\.0$/, '') + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'K' : n >= 1e3 ? (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'K' : String(n);
+  const usdK = (n) => n == null ? '—' : '$' + (n >= 1e9 ? (n / 1e9).toFixed(2).replace(/\.?0+$/, '') + 'B' : n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 1 : 2).replace(/\.?0+$/, '') + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'K' : Math.round(n));
+  const xTime = (ms) => { const d = new Date(ms), y = d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}; return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + ' · ' + d.toLocaleDateString([], { month: 'short', day: 'numeric', ...y }); };
+  const xMonth = (ms) => new Date(ms).toLocaleDateString([], { month: 'short', year: 'numeric' });
+  const XOUT = 'target="_blank" rel="noopener noreferrer"';
+  const xUser = (h) => 'https://x.com/' + encodeURIComponent(h);
+  function xText(s, plain) {
+    const link = (href, t) => (plain ? `<span class="twl">${t}</span>` : `<a href="${href}" ${XOUT}>${t}</a>`);
+    return xesc(s).replace(/https?:\/\/[^\s<]+|(?<![\w&])@\w{1,15}|(?<![\w&])#\w+|(?<![\w&])\$[A-Za-z][\w]{0,14}/g, (m) => {
+      if (m[0] === '@') return link(xUser(m.slice(1)), m);
+      if (m[0] === '#') return link('https://x.com/hashtag/' + encodeURIComponent(m.slice(1)), m);
+      if (m[0] === '$') return link('https://x.com/search?q=' + encodeURIComponent(m), m);
+      const show = m.replace(/^https?:\/\/(www\.)?/, '');
+      return link(m, show.length > 30 ? show.slice(0, 29) + '…' : show);
+    });
+  }
+  const xBadge = (a) => (a.verified ? `<span class="twbadge" title="Verified">${XI.badge(16)}</span>` : '');
+  const xAvatar = (a) => `<img class="twav" referrerpolicy="no-referrer" src="${xsafe(a.avatar)}" alt="" onerror="this.style.visibility='hidden'">`;
+  function xMedia(media) {
+    if (!media?.length) return '';
+    const one = media.length === 1 && media[0].w && media[0].h ? ` style="aspect-ratio:${+media[0].w}/${+media[0].h}"` : '';
+    return `<div class="twmedia n${media.length}">${media.map((m) => `<span><img referrerpolicy="no-referrer" loading="lazy" src="${xsafe(m.src)}" alt=""${one} onerror="this.style.visibility='hidden'">${m.type !== 'photo' ? `<span class="twplay">${XI.play(18)}</span>` : ''}</span>`).join('')}</div>`;
+  }
+  function xQuote(q) {
+    if (!q?.author) return '';
+    const a = q.author;
+    return `<a class="twq" href="${xsafe(q.url)}" ${XOUT}><div class="twqh"><img referrerpolicy="no-referrer" src="${xsafe(a.avatar)}" alt=""><b>${xesc(a.name)}</b><span>@${xesc(a.handle)}${q.at ? ' · ' + ago(q.at) : ''}</span></div>${q.text ? `<div class="twt">${xText(q.text, true)}</div>` : ''}${xMedia(q.media)}</a>`;
+  }
+  function xTweet(t) {
+    const long = !!t.text && (t.text.length > 420 || t.text.split('\n').length > 9);   // X folds a long post behind "Show more" too
+    const a = t.author || {}, count =(icon, n) => (n == null ? '' : `<span class="twn">${icon}${kfmt(n)}</span>`);
+    const meta = a.joined || a.followers != null
+      ? `<div class="twmeta"><span>${a.joined ? `${XI.cal(14)}Joined ${xesc(xMonth(a.joined))}` : ''}</span>${a.followers != null ? `<span><b>${kfmt(a.followers)}</b> followers</span>` : ''}</div>` : '<div style="height:8px"></div>';
+    return `<div class="twc">
+      ${t.repostedBy ? `<div class="twrt">${XI.rt(14)}<a href="${xUser(t.repostedBy.handle)}" ${XOUT}>@${xesc(t.repostedBy.handle)}</a> reposted</div>` : ''}
+      <div class="twh"><div class="twwho">${xAvatar(a)}<div>
+        <div class="twnm"><a href="${xUser(a.handle)}" ${XOUT}>${xesc(a.name)}</a>${xBadge(a)}</div>
+        <a class="twhd" href="${xUser(a.handle)}" ${XOUT}>@${xesc(a.handle)}</a></div></div>
+        <div class="twr"><a href="${xsafe(t.url)}" ${XOUT} title="Open on X">${XI.x(22)}</a>${t.at ? `<span class="twage">${ago(t.at)}</span>` : ''}</div></div>
+      ${meta}<div class="twdiv"></div>
+      ${t.replyTo ? `<div class="twrep">Replying to <a href="${xUser(t.replyTo)}" ${XOUT}>@${xesc(t.replyTo)}</a></div>` : ''}
+      ${t.text ? `<div class="twt${long ? ' clip' : ''}">${xText(t.text)}</div>${long ? '<span class="twmore">Show more</span>' : ''}` : '<div style="height:8px"></div>'}
+      ${xMedia(t.media)}${xQuote(t.quote)}
+      <div class="twfoot"><span class="twtime">${t.at ? xesc(xTime(t.at)) : ''}</span><span class="twcnt">${count(XI.bm(16), t.bookmarks)}${count(XI.eye(16), t.views)}</span></div>
+      <div class="twdiv"></div>
+      <div class="twstats">${count(`<span class="twlike">${XI.heart(16)}</span>`, t.likes ?? 0)}${count(`<span class="twrtc">${XI.rt(16)}</span>`, t.retweets ?? 0)}${count(`<span class="twreply">${XI.reply(16)}</span>`, t.replies ?? 0)}</div>
+      <a class="twbtn" href="${xsafe(t.url)}" ${XOUT}>Read more on X</a></div>`;
+  }
+  function xProfile(p) {
+    return `<div class="twc">
+      <div class="twban">${p.banner ? `<img referrerpolicy="no-referrer" src="${xsafe(p.banner)}" alt="" onerror="this.remove()">` : ''}</div>
+      <div class="twh pr"><div class="twwho">${xAvatar(p)}<div>
+        <div class="twnm"><a href="${xUser(p.handle)}" ${XOUT}>${xesc(p.name)}</a>${xBadge(p)}</div>
+        <a class="twhd" href="${xUser(p.handle)}" ${XOUT}>@${xesc(p.handle)}</a></div></div>
+        <div class="twr"><a href="${xsafe(p.url)}" ${XOUT} title="Open on X">${XI.x(22)}</a></div></div>
+      ${p.bio ? `<div class="twbio">${xText(p.bio)}</div>` : ''}
+      ${p.joined ? `<div class="twjoin">${XI.cal(16)}Joined ${xesc(xMonth(p.joined))}</div>` : ''}
+      <div class="twff"><span><b>${kfmt(p.following)}</b> Following</span><span><b>${kfmt(p.followers)}</b> Followers</span></div>
+      <a class="twbtn" href="${xsafe(p.url)}" ${XOUT}>See profile on X</a></div>`;
+  }
+
+  // What the icon means, in words (hover or long-press): what the big account did and to what.
+  function xmWhat(a) {
+    const who = '@' + a.who, sym = '$' + (a.symbol || '?'), tg = a.target ? a.target : null;
+    if (a.how === 'follow') return `Follow: ${who} started following ${tg || 'this project'} on X, the account behind ${sym}`;
+    if (a.type === 'RETWEET') return `Repost: ${who} reposted ${tg ? tg + '’s post' : 'a post'} about ${sym}`;
+    if (a.type === 'REPLY') return `Reply: ${who} replied ${tg ? 'to ' + tg + ' ' : ''}on a post about ${sym}`;
+    if (a.type === 'QUOTE') return `Quote: ${who} quoted ${tg ? tg + '’s post' : 'a post'} about ${sym}`;
+    return `Post: ${who} posted about ${sym}`;
+  }
+  const xmOpen = (a) => { const l = a.links || {}; if (st.term === 'pump' && /^sol/i.test(a.chain || '')) return 'https://pump.fun/coin/' + encodeURIComponent(a.address); return l[st.term] || l.dex || l.axiom || l.padre || null; };
+  async function xmPost(path, handle) {
+    try { const r = await fetch('/api/manage/xmajor/' + path, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ handle }) }); return r.ok ? await r.json() : null; } catch { return null; }
+  }
+  // One alert, laid out like every other row of the feed (age | account | token | what it did | followers | MC), and opened under
+  // its line, like a lock: why it is this coin, then the post (or the profile, for a follow) the way X draws it.
+  const XM_CHAIN = { solana: 'SOL', sol: 'SOL', bsc: 'BNB', bnb: 'BNB', base: 'BASE', ethereum: 'ETH', eth: 'ETH' };
+  const XM_TAG = { follow: 'follow', RETWEET: 'repost', REPLY: 'reply', QUOTE: 'quote' };
+  function xmRow(x) {
+    const card = (() => { try { return x.card ? JSON.parse(x.card) : null; } catch { return null; } })();
+    const who = String(x.who || '').toLowerCase();
+    const face = [card?.repostedBy, card?.profile ? null : card?.author].find((p) => p && String(p.handle || '').toLowerCase() === who)?.avatar || null;
+    const a = { id: 'xm' + x.id, type: 'XMajor', ts: Date.parse(x.at), ticker: x.symbol || '', chain: XM_CHAIN[String(x.chain || '').toLowerCase()] || String(x.chain || '').toUpperCase(),
+      ca: x.address, mc: x.mc, links: x.links, trader: '@' + x.who, profile: xUser(x.who), av: face || 'https://unavatar.io/x/' + encodeURIComponent(who),
+      img: x.address && x.chain ? 'https://dd.dexscreener.com/ds-data/tokens/' + encodeURIComponent(String(x.chain).toLowerCase()) + '/' + encodeURIComponent(x.address) + '.png' : null };
+    const tag = x.how === 'follow' ? 'follow' : XM_TAG[x.type] || 'post';
+    const r = el('div', 'r xmr more pmore'); r.dataset.id = a.id;
+    // what it did, in the Call/Thesis column: "reposted @3eyes_iii" · "linked the site of moltbunker.com"
+    const did = () => { const s = el('span', 'q'); s.append(document.createTextNode((x.verb || tag) + (x.target ? ' ' : ''))); if (x.target) s.append(el('b', null, x.target)); if (x.confluence) s.append(document.createTextNode('  · 🔥 2nd major account')); s.title = xmWhat(x); return s; };
+
+    const dsk = el('div', 'dsk');
+    const cAge = el('div', 'c-age ago', ago(a.ts)); cAge.dataset.ts = a.ts;
+    const cTr = el('div', 'c-tr'); const w = whoEl(a); if (w) cTr.append(w); cTr.append(nameEl(a));
+    const cTk = el('div', 'c-tk'); const tg = el('span', 'tag', tag); tg.title = xmWhat(x); cTk.append(coinEl(a), tg, symEl(a)); if (a.chain) cTk.append(chainEl(a)); const cp = copyEl(a); if (cp) cTk.append(cp);
+    const cTx = el('div', 'c-tx'); cTx.append(did(), tgEl(r));
+    const cAm = el('div', 'c-am'); if (x.whoFollowers != null) { const vb = el('div', 'valbox'); vb.append(el('div', 'amt', kfmt(x.whoFollowers)), el('div', 'pos', '(followers)')); cAm.append(vb); }
+    const cMc = el('div', 'c-mc', a.mc != null ? money(a.mc) : '');
+    dsk.append(cAge, cTr, cTk, cTx, cAm, cMc);
+
+    const d = el('div', 'drop'), tb = el('div', 'tb xmd');
+    const line = el('div', 'xmline'); line.append(did()); if (a.chain) line.append(chainEl(a)); const cp3 = copyEl(a); if (cp3) line.append(cp3); tb.append(line);   // narrow windows: the "what it did" cell has no room on the line
+    if (x.link) { const wy = el('div', 'xmwhy'); wy.innerHTML = '🔎 ' + xText(String(x.link).replace(/^🔎\s*(LINK:\s*)?/u, '')) + (x.confluence ? ' · 🔥 2nd major account on this project (after ' + String(x.confluence).split(',').map((h) => '@' + xesc(h)).join(', ') + ')' : ''); tb.append(wy); }
+    if (card) { const c = el('div', 'xmcard'); c.innerHTML = card.profile ? xProfile(card) : xTweet(card); tb.append(c); }
+    else if (x.text) { const q = el('div', 'full'); q.textContent = x.text; tb.append(q); }
+    const acts = el('div', 'xmacts');
+    const hide = el('button', 'xmb', 'Hide @' + x.who); hide.title = 'Stop showing this account on my tab (undo at the bottom of the list)';
+    hide.onclick = async () => { hide.disabled = true; if (await xmPost('dismiss', x.who)) { track('xm:hide', true); xmLoad(true); } else hide.disabled = false; };
+    acts.append(hide);
+    if (st.xm.admin) {
+      const del = el('button', 'xmb del', 'Remove for everyone'); del.title = 'Stop tracking @' + x.who + ' and remove its alerts (like the untrack button on Telegram)';
+      del.onclick = async () => {
+        if (!confirm('Stop tracking @' + x.who + ' and remove its alerts for everyone?')) return;
+        del.disabled = true; del.textContent = 'Removing…';
+        const res = await xmPost('delete', x.who);
+        if (!res) { del.disabled = false; del.textContent = 'Remove for everyone'; alert('Could not remove @' + x.who + '. Try again.'); return; }
+        if (!res.untracked) alert('@' + x.who + ' is gone from the tab, but the tracker did not confirm the untrack. Use the untrack button on Telegram if it posts again.');
+        xmLoad(true);
+      };
+      acts.append(del);
+    }
+    tb.append(acts); d.append(tb); r.append(dsk, d); r._a = a;
+    d.addEventListener('click', (e) => e.stopPropagation());   // reading the post, its links and buttons is not a click on the coin
+    d.querySelector('.twmore')?.addEventListener('click', (e) => { e.target.previousElementSibling?.classList.remove('clip'); e.target.remove(); });
+    r.addEventListener('click', () => {
+      const s = window.getSelection?.(); if (s && !s.isCollapsed && r.contains(s.anchorNode)) return;
+      const u = xmOpen(x); if (u) { track('xm:open', true); window.open(u, '_blank', 'noopener,noreferrer'); }
+    });
+    setOpen(r, !st.fold);
+    return r;
+  }
+  function xmRender() {
+    const top0 = list.scrollTop;
+    list.replaceChildren();
+    const xs = st.xm?.alerts || [];
+    if (!xs.length) { const e = el('div', 'empty'); e.append(el('b', null, 'No X Major Interaction this week'), document.createTextNode('When a big X account reposts, replies to, quotes or follows a coin that already trades, it shows up here.')); list.append(e); }
+    for (const a of xs) list.append(xmRow(a));
+    fitNames();   // the Account column fits the longest @handle, as the Trader column does
+    if (st.xm?.hidden?.length) {
+      const h = el('div', 'xmhid', 'Hidden on my tab (click to show again): ');
+      for (const w of st.xm.hidden) { const b = el('button', null, '@' + w); b.onclick = async () => { b.disabled = true; if (await xmPost('undismiss', w)) xmLoad(true); }; h.append(b); }
+      list.append(h);
+    }
+    list.scrollTop = top0; frame();
+  }
+  async function xmLoad(force) {
+    try {
+      const r = await fetch('/api/manage/xmajor', { credentials: 'same-origin' });
+      if (!r.ok) { if (st.xm) { st.xm = null; if (st.tab === 'xmajor') st.tab = 'all'; const i = TABS.findIndex(([k]) => k === 'xmajor'); if (i >= 0) TABS.splice(i, 1); renderTabs(); rerender(); } return; }
+      const d = await r.json(), sig = JSON.stringify([d.hidden, d.alerts.map((a) => [a.id, a.peakMc])]);
+      const first = !st.xm; st.xm = d;
+      if (first) { TABS.push(['xmajor', 'X Major Interaction']); TAB_TIP.xmajor = 'Big X accounts reposting, replying to, quoting or following a coin that already trades (last 7 days)'; }
+      renderTabs();
+      if (st.tab === 'xmajor' && (force || sig !== st.xmSig)) xmRender();
+      st.xmSig = sig;
+    } catch {}
+  }
+  setInterval(() => { if (!document.hidden && st.xm) xmLoad(); }, 120000);
 
   /* ---------- stream ---------- */
   const dot = $('dot');
@@ -1455,7 +1714,7 @@ a.nm:hover{text-decoration:underline}
   $('minUsd').addEventListener('input', (e) => { track('filter:usd'); st.minUsd = +e.target.value || 0; save(); renderTabs(); rerender(); });
 
   renderChips(); renderMuted(); armMutes(); syncButtons(); renderTabs(); setTier('demo'); toggleEmpty();
-  connect();
+  connect(); xmLoad();
 })();
 </script>
 <script src="/t.js" defer></script>

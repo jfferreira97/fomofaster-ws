@@ -28,6 +28,8 @@ public class AppDbContext : DbContext
     public DbSet<ReferralCode> ReferralCodes { get; set; }
     public DbSet<ReferralPayout> ReferralPayouts { get; set; }
     public DbSet<LockEvent> LockEvents { get; set; }
+    public DbSet<XMajorAlert> XMajorAlerts { get; set; }
+    public DbSet<XMajorDismissal> XMajorDismissals { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -43,6 +45,22 @@ public class AppDbContext : DbContext
             entity.Property(e => e.ChatId).IsRequired();
             entity.Property(e => e.JoinedAt).IsRequired();
             entity.Property(e => e.IsActive).IsRequired();
+        });
+
+        modelBuilder.Entity<XMajorAlert>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.Key).IsUnique();
+            entity.HasIndex(e => e.At);
+            entity.Property(e => e.Key).IsRequired().HasMaxLength(32);
+            entity.Property(e => e.Who).IsRequired().HasMaxLength(20);
+        });
+
+        modelBuilder.Entity<XMajorDismissal>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.UserId, e.Handle }).IsUnique();
+            entity.Property(e => e.Handle).IsRequired().HasMaxLength(20);
         });
 
         modelBuilder.Entity<ReferralCode>(entity =>
