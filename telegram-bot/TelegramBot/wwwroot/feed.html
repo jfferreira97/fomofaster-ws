@@ -511,7 +511,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
     <label>Min trade size ($)<input type="number" id="minUsd" min="0" step="100" placeholder="0"></label>
   </div>
   <div class="row"><span class="lbl">Muted on this feed (click to unmute)</span><span id="muted" class="row"></span></div>
-  <div class="row" id="xmMutes"><span class="lbl">Muted on this tab (click to unmute)</span><span id="xmMuted" class="row"></span><span class="sub">Only you see these mutes. Mute an account, a coin from any account, or one coin from one account, from the Mute button under an alert.</span></div>
+  <div class="row" id="xmMutes"><span class="lbl">Muted on this tab (click to unmute)</span><span id="xmMuted" class="row"></span></div>
 </section>
 <div class="thead"><span>Age</span><span>Trader</span><span>Token</span><span>Call/Thesis</span><span>Amount</span><span>MC</span></div>
 <div id="wrap"><main id="list"></main></div>
@@ -1459,9 +1459,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
   document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.xmmw')) xmClose(); });
   function xmMuteMenu(x) {
     const w = el('span', 'xmmw'), b = el('button', 'xmb', 'Mute ▾'), m = el('div', 'tmenu'); m.hidden = true;
-    b.title = 'Hide things from your own tab. Only you are affected; undo from the funnel button at the top.';
     const sym = x.symbol ? '$' + x.symbol : 'this coin', hasCa = !!x.address;
-    m.append(el('div', 'mh', 'Mute, only for you'));
     const opt = (title, sub, body) => {
       const o = el('button', 'topt'); o.type = 'button'; o.append(el('b', null, title), el('small', null, sub));
       o.onclick = async () => { o.disabled = true; if (await xmPost('mute', body)) { track('xm:mute:' + body.kind, true); xmLoad(true); } else { o.disabled = false; alert('Could not mute. Try again.'); } };
