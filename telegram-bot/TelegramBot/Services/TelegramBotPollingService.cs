@@ -18,7 +18,7 @@ public class TelegramBotPollingService : BackgroundService
     private readonly TelegramSettings _settings;
 
     // "Updates ...: our X account" with the link from configuration, or nothing when no link is configured.
-    private string XLine(string lead) => string.IsNullOrWhiteSpace(_settings.XUrl) ? "" : $"\n\n{lead} [our X account]({_settings.XUrl.Trim()})";
+    private string XLine(string lead) => string.IsNullOrWhiteSpace(_settings.XUrl) ? "" : $"\n\n{lead} [X]({_settings.XUrl.Trim()})";
 
     // /help's push for the live feed on the website, or nothing when no site is configured (Telegram:SiteUrl).
     private string FeedLine()
@@ -26,22 +26,17 @@ public class TelegramBotPollingService : BackgroundService
         var site = _settings.SiteUrl?.Trim().TrimEnd('/');
         if (string.IsNullOrEmpty(site)) return "";
         var shown = site.Replace("https://", "").Replace("http://", "");
-        return $"\n\n💻 *Best way to watch: the live feed.* Every alert you get here, in your browser the moment we have it, before the Telegram messages go out. Filters, timed mutes and a card for every trader, where you can follow, unfollow and set their minimums. Tap your settings link once in that browser (it signs you in), then open [{shown}/feed]({site}/feed)";
+        return $"\n\n*The live feed* shows every alert the moment we have it, before the Telegram messages go out, with filters and mutes: [{shown}/feed]({site}/feed). Open your settings once in that browser to sign in.";
     }
 
     // link = the user's smart link (SmartLinkAsync): their settings page, already signed in.
-    private string HelpText(string price, int days, string link) => $@"📚 GROUPCHAT
+    // One way to the settings: the button under the message (owner 2026-12-16: no second link, no /site line, no emoji headers).
+    private string HelpText(string price, int days, string link) => $@"*GROUPCHAT*
 
-⚙️ [Open your settings]({link}): traders, categories, alert types, chains, all on one page. Already signed in, no password.
-/site - a fresh link to your settings any time{FeedLine()}
+Your settings are one tap away (button below): traders, groups, alert types and chains, already signed in.{FeedLine()}
 
 /top - top tokens (e.g. /top 1h, /top sol 1d)
-/subscribe - full alerts: ticker, size, contract ({price} SOL / {days} days)
-
-Reply to any alert:
-unfollow - stop alerts from that trader
-setmin 50k - only alert on their trades of $50K or more (setmin off to clear)
-setmc 100k - only alert on their coins at $100K market cap or more (setmc off to clear){XLine("Updates and new features:")}
+/subscribe - full alerts: ticker, size, contract ({price} SOL / {days} days){XLine("Updates and new features on")}
 
 GROUPCHAT is not affiliated with FOMO or Pump.fun.";
 
@@ -413,7 +408,7 @@ GROUPCHAT is not affiliated with FOMO or Pump.fun.";
     }
 
     private async Task<InlineKeyboardMarkup> BuildManageButtonAsync(long chatId) =>
-        new(InlineKeyboardButton.WithUrl("⚙️ Open my settings", await SmartLinkAsync(chatId)));
+        new(InlineKeyboardButton.WithUrl("Open my settings", await SmartLinkAsync(chatId)));
 
     // Settings and chains were managed with inline buttons in chat; old messages still carry
     // them. They all live on the site now.
@@ -425,7 +420,53 @@ GROUPCHAT is not affiliated with FOMO or Pump.fun.";
             await HandleXMajorCallbackAsync(callbackQuery, data);
             return;
         }
+        if (callbackQuery.Data is { } ob && ob.StartsWith("ob:", StringComparison.Ordinal))
+        {
+            await HandleSetupCallbackAsync(callbackQuery, ob);
+            return;
+        }
         await _botClient.AnswerCallbackQueryAsync(callbackQuery.Id, "Settings moved to the website: send /site", showAlert: true);
+    }
+
+    // The setup menu (SetupService): ob:t:<choice>:<kind> ticks or unticks one choice (the ticks live on the message's own buttons),
+    // ob:go:<kind> saves what is ticked and turns the menu into a short confirmation with the settings button.
+    private async Task HandleSetupCallbackAsync(CallbackQuery cq, string data)
+    {
+        var parts = data.Split(':');
+        var m = cq.Message;
+        try
+        {
+            if (m == null || parts.Length < 3) { await _botClient!.AnswerCallbackQueryAsync(cq.Id); return; }
+            using var scope = _serviceProvider.CreateScope();
+            var setup = scope.ServiceProvider.GetRequiredService<SetupService>();
+            var kind = parts[^1].Length == 1 ? parts[^1][0] : 'b';
+            var on = SetupService.OnFromKeyboard(m.ReplyMarkup);
+            if (parts[1] == "t" && parts.Length == 4)
+            {
+                if (!on.Remove(parts[2])) on.Add(parts[2]);
+                await _botClient!.EditMessageReplyMarkupAsync(m.Chat.Id, m.MessageId, setup.MenuKeyboard(kind, on));
+                await _botClient!.AnswerCallbackQueryAsync(cq.Id);
+                return;
+            }
+            if (parts[1] != "go") { await _botClient!.AnswerCallbackQueryAsync(cq.Id); return; }
+            if (on.Count == 0) { await _botClient!.AnswerCallbackQueryAsync(cq.Id, "Pick at least one", showAlert: false); return; }
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.ChatId == m.Chat.Id);
+            if (user == null) { await _botClient!.AnswerCallbackQueryAsync(cq.Id, "Send /start first"); return; }
+            await setup.ApplyAsync(user.Id, on);
+            await _botClient!.AnswerCallbackQueryAsync(cq.Id, "Saved");
+            await _botClient!.EditMessageTextAsync(m.Chat.Id, m.MessageId, SetupService.DoneText(on), parseMode: ParseMode.Markdown,
+                replyMarkup: new InlineKeyboardMarkup(InlineKeyboardButton.WithUrl("Open my settings", await SmartLinkAsync(m.Chat.Id))));
+        }
+        catch (Telegram.Bot.Exceptions.ApiRequestException ex) when (ex.Message.Contains("not modified", StringComparison.OrdinalIgnoreCase))
+        {
+            try { await _botClient!.AnswerCallbackQueryAsync(cq.Id); } catch { }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Setup button {Data} failed for {ChatId}", data, m?.Chat.Id);
+            try { await _botClient!.AnswerCallbackQueryAsync(cq.Id, "Something went wrong, try again"); } catch { }
+        }
     }
 
     // The buttons under an X Major Interaction alert: xm:a|t|p:<alertId> mutes the account / the coin / the coin from that account for
@@ -493,6 +534,10 @@ GROUPCHAT is not affiliated with FOMO or Pump.fun.";
         switch (command)
         {
             case "/start":
+                // a brand-new chat, or one that had blocked the bot (inactive) and pressed Restart: both get the setup menu, and no alert until they pick
+                var startBefore = await userService.GetUserByChatIdAsync(chatId);
+                var brandNew = startBefore == null;
+                var cameBack = startBefore != null && !startBefore.IsActive;
                 var newUser = await userService.AddOrUpdateUserAsync(
                     chatId,
                     message.From?.Username,
@@ -510,12 +555,12 @@ GROUPCHAT is not affiliated with FOMO or Pump.fun.";
                         await scope.ServiceProvider.GetRequiredService<ReferralService>().AttachAsync(chatId, startRef);
                 }
                 catch (Exception ex) { _logger.LogWarning(ex, "Could not record /start payload"); }
-                // A brand-new user starts on the longer-window categories (live: whoever is in
-                // them now and later), not the whole roster. Re-sending /start leaves follows alone.
-                var starter = await traderService.FollowStarterCategoriesAsync(newUser.Id);
-                var followNotice = starter.Count > 0
-                    ? $"You're following {string.Join(", ", starter.Select(id => TraderCategories.All.First(c => c.Id == id).Label))}: every trader in those categories, now and later. Change it anytime in /manage."
-                    : "Your follows are unchanged. See or change them in /manage.";
+                if (brandNew || cameBack)
+                {
+                    newUser.SetupState = SetupStates.Held;
+                    await scope.ServiceProvider.GetRequiredService<AppDbContext>().Users.Where(u => u.Id == newUser.Id)
+                        .ExecuteUpdateAsync(s => s.SetProperty(u => u.SetupState, SetupStates.Held));
+                }
 
                 // One-shot free trial: only on the NEW bot, only if this chat has never had
                 // one before (TrialExpiresAt still null), and only if they're not already a
@@ -540,47 +585,41 @@ GROUPCHAT is not affiliated with FOMO or Pump.fun.";
                 catch (Exception cacheEx) { _logger.LogWarning(cacheEx, "Active user cache refresh after /start failed"); }
 
                 var (startPrice, startDays) = await ConfiguredPriceAsync(scope.ServiceProvider.GetRequiredService<AppConfigService>());
-                var starterLabels = string.Join(", ", starter.Select(id => TraderCategories.All.First(c => c.Id == id).Label));
-                // The same smart link as the button, in the text too, and how to get it back: nobody should have to guess a command.
+                // the smart link: the button under the message signs the user in
                 var smart = await SmartLinkAsync(chatId);
-                var settingsLine = $"\n\n⚙️ [Open your settings]({smart}): it signs you in, no password. Lost this message? Send /site for a fresh link.";
+                var settingsLine = "";   // one way to the settings: the button under the message (owner 2026-12-16)
                 string welcome;
-                if (trialGranted && starter.Count > 0)
+                if (brandNew || cameBack || newUser.SetupState != SetupStates.Done)
                 {
-                    welcome = $@"👋 *Welcome to GROUPCHAT!*
-
-FOMO and Pump.fun, all in one chat. I alert you the moment top traders act: buys, sells, callouts and theses, with the contract and one-tap trade links. Here is what an alert looks like:
-
-👀 | MOONCAT at $85K MC 🟢 traderone bought $2,400
-
-You start on a profile built for signal over noise: *{starterLabels}*. Your settings page is where you tune every trader, chain and minimum size. Alerts can be frequent at busy hours, and that's where you tune it.{settingsLine}
-
-⭐ *Subscribers get a playbook on every trader*: how to play them, hit rate, time to peak, typical entry and their last calls. So you know who to follow, why, and how.
-
-🎁 Your free trial is on, with full alerts, contracts and links. After it: {startPrice} SOL for {startDays} days, no auto-renew.{XLine("Updates and new features first on")}";
+                    // the welcome IS the setup: whose alerts they want, ticked from the defaults, a link to do it on the site instead
+                    var setup = scope.ServiceProvider.GetRequiredService<SetupService>();
+                    var kind = brandNew ? 'n' : 'b';
+                    await SendWithFallbackAsync(chatId, setup.MenuText(kind, newUser, smart), ParseMode.Markdown, setup.MenuKeyboard(kind, await setup.CurrentAsync(newUser)));
+                    welcome = "";
                 }
                 else if (trialGranted)
                 {
-                    welcome = $@"👋 *Welcome back to the new GROUPCHAT.*
+                    welcome = $@"*Welcome back to the new GROUPCHAT.*
 
 Your follows came with you. Your free trial is on, everything unlocked. After it: {startPrice} SOL for {startDays} days, no auto-renew (/subscribe).{settingsLine}";
                 }
                 else if (HasActiveSubscription(newUser))
                 {
                     welcome = (newUser.IsRN4L
-                        ? "👋 *You're back.* Full access, no end date."
-                        : $"👋 *You're back.* Full access until {newUser.RNExpiresAt!.Value:yyyy-MM-dd HH:mm} UTC.") + settingsLine;
+                        ? "*You're back.* Full access, no end date."
+                        : $"*You're back.* Full access until {newUser.RNExpiresAt!.Value:yyyy-MM-dd HH:mm} UTC.") + settingsLine;
                 }
                 else if (newUser.TrialExpiresAt != null && newUser.TrialExpiresAt > DateTime.UtcNow)
                 {
-                    welcome = "👋 *You're back.* Your free trial is still on." + settingsLine;
+                    welcome = "*You're back.* Your free trial is still on." + settingsLine;
                 }
                 else
                 {
-                    welcome = $"👋 *You're back.* Full access isn't active on this account, so alerts show limited details. {startPrice} SOL for {startDays} days: /subscribe" + settingsLine;
+                    welcome = $"*You're back.* Full access isn't active on this account, so alerts show limited details. {startPrice} SOL for {startDays} days: /subscribe" + settingsLine;
                 }
 
-                await SendWithFallbackAsync(chatId, welcome, ParseMode.Markdown, new InlineKeyboardMarkup(InlineKeyboardButton.WithUrl("⚙️ Open my settings", smart)));
+                if (welcome.Length > 0)
+                    await SendWithFallbackAsync(chatId, welcome, ParseMode.Markdown, new InlineKeyboardMarkup(InlineKeyboardButton.WithUrl("Open my settings", smart)));
 
                 // Broadcast new user to dashboard via SignalR
                 await _hubContext.Clients.All.SendAsync("UserJoined", new
@@ -606,7 +645,7 @@ Your follows came with you. Your free trial is on, everything unlocked. After it
             case "/manage":
                 await _botClient.SendTextMessageAsync(
                     chatId: chatId,
-                    text: "⚙️ Your settings page: who you follow, categories, alert types, chains and minimums. The button signs you in, no password. It's your own link, don't share it.",
+                    text: "Your settings page: who you follow, categories, alert types, chains and minimums. The button signs you in, no password. It's your own link, don't share it.",
                     replyMarkup: await BuildManageButtonAsync(chatId),
                     disableWebPagePreview: true
                 );

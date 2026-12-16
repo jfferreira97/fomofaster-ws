@@ -93,6 +93,9 @@ builder.Services.AddSingleton<StreamflowLockService>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<StreamflowLockService>()); // new Streamflow locks on Solana -> LOCK alerts
 builder.Services.AddSingleton<WebAnalyticsService>(); // first-party landing-site analytics + /start attribution
 builder.Services.AddHostedService<NotificationRetentionService>(); // Purges Notifications/SentMessages older than the repeat-window's max lookback
+builder.Services.AddSingleton<SetupRatesService>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<SetupRatesService>()); // alerts per hour per setup choice, every 30 min
+builder.Services.AddScoped<SetupService>();
 builder.Services.AddSingleton<ActiveUserCache>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<ActiveUserCache>()); // In-memory active-user pool for the notification hot path
 builder.Services.AddHttpClient(); // For Helius API calls and DexScreener API calls

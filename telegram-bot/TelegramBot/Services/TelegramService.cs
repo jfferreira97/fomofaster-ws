@@ -320,7 +320,7 @@ public class TelegramService : ITelegramService
             NotificationType.CUSTOM_Trending => u.NotifyTrending,
             NotificationType.CUSTOM_Lock => u.NotifyLocks && LockPasses(u, lockFacts),
             _ => true
-        }).ToList();
+        } && u.SetupState != SetupStates.Held).ToList();   // a new or returning user gets nothing until they pick whose alerts they want
 
         if (users.Count == 0)
         {
@@ -616,7 +616,7 @@ public class TelegramService : ITelegramService
         try
         {
             var address = XMajorTelegram.NormalizeAddress(alert.Address);
-            var users = _activeUserCache.GetActiveUsers().Where(u => u.NotifyXMajor && u.Id != _settings.OwnerUserId).ToList();
+            var users = _activeUserCache.GetActiveUsers().Where(u => u.NotifyXMajor && u.SetupState != SetupStates.Held && u.Id != _settings.OwnerUserId).ToList();
             if (users.Count == 0) return;
 
             if (ChainInfo.FromAlias(alert.Chain) is Chain chain)
