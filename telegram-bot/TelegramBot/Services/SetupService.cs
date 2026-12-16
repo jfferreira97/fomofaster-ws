@@ -33,13 +33,36 @@ public class SetupRatesService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
+        // the last numbers are kept in AppConfigs, so a menu sent right after a restart doesn't say "rare" for everything
+        try { await LoadSavedAsync(ct); } catch (Exception ex) when (ex is not OperationCanceledException) { _logger.LogWarning(ex, "Setup rates: loading saved failed"); }
         try { await Task.Delay(TimeSpan.FromSeconds(20), ct); } catch (OperationCanceledException) { return; }
         while (!ct.IsCancellationRequested)
         {
-            try { _rates = await ComputeAsync(ct); }
+            try { _rates = await ComputeAsync(ct); await SaveAsync(_rates, ct); }
             catch (Exception ex) when (ex is not OperationCanceledException) { _logger.LogWarning(ex, "Setup rates: computing failed"); }
             try { await Task.Delay(TimeSpan.FromMinutes(30), ct); } catch (OperationCanceledException) { return; }
         }
+    }
+
+    private const string SavedKey = "SetupRatesPerHour";
+
+    private async Task LoadSavedAsync(CancellationToken ct)
+    {
+        using var scope = _services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var v = await db.AppConfigs.AsNoTracking().Where(c => c.Key == SavedKey).Select(c => c.Value).FirstOrDefaultAsync(ct);
+        if (v != null && System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, double>>(v) is { Count: > 0 } d && _rates.Count == 0) _rates = d;
+    }
+
+    private async Task SaveAsync(IReadOnlyDictionary<string, double> rates, CancellationToken ct)
+    {
+        using var scope = _services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var row = await db.AppConfigs.FirstOrDefaultAsync(c => c.Key == SavedKey, ct);
+        if (row == null) db.AppConfigs.Add(row = new AppConfig { Key = SavedKey, Description = "Last alerts-per-hour by setup choice (SetupRatesService)" });
+        row.Value = System.Text.Json.JsonSerializer.Serialize(rates);
+        row.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
     }
 
     private async Task<IReadOnlyDictionary<string, double>> ComputeAsync(CancellationToken ct)
@@ -83,17 +106,17 @@ public class SetupService
 {
     public static readonly string[] Groups = { TraderCategories.Holder, TraderCategories.Runner, TraderCategories.Flipper, TraderCategories.Hourly, TraderCategories.Scalper };
     public static readonly string[] Extras = { "trending", "locks", "xmajor" };
-    // what comes switched on: the slowest group and the three extras (owner 2026-12-16)
-    public static readonly IReadOnlySet<string> Defaults = new HashSet<string> { TraderCategories.Holder, "trending", "locks", "xmajor" };
+    // what comes switched on: multi-day holders, day holds and the three extras (owner 2026-12-16)
+    public static readonly IReadOnlySet<string> Defaults = new HashSet<string> { TraderCategories.Holder, TraderCategories.Runner, "trending", "locks", "xmajor" };
 
     private static readonly Dictionary<string, string> ExtraLabels = new() { ["trending"] = "Trending", ["locks"] = "Locks", ["xmajor"] = "𝕏 Major Interactions" };
     private static readonly Dictionary<string, string> ExtraButton = new() { ["trending"] = "🔥 Trending", ["locks"] = "🔒 Locks", ["xmajor"] = "𝕏 Major Interactions" };
     // what the three extras are, selling them in a line each (never a speed claim, never where the data comes from)
     private static readonly Dictionary<string, string> ExtraDesc = new()
     {
-        ["trending"] = "Our own algorithm. It fires when traders who, together on a coin, have sent it up more often than not all pile into the same token within minutes.",
-        ["locks"] = "A token's supply gets locked or burned: the team taking supply off the table.",
-        ["xmajor"] = "An X account with a huge following reposts, quotes, replies to or follows a coin's project. You see it as it happens, with the post.",
+        ["trending"] = "Our own algorithm: traders who, together, send coins up more often than not, all buying the same token within minutes.",
+        ["locks"] = "A token's supply gets locked or burned.",
+        ["xmajor"] = "A huge X account (big CEOs, founders, famous names) reposts, replies to or follows a coin's project. You see it as it happens, with the post.",
     };
 
     private readonly AppDbContext _db;
@@ -111,25 +134,24 @@ public class SetupService
     public double PerHour(string id) => _rates.PerHour(id);
     public double Total(IEnumerable<string> on) => on.Sum(_rates.PerHour);
 
-    // per hour while that is a small number, per minute once it is not
+    // spelled out, so anyone reads it: per hour while that is a small number, per minute once it is not
     public static string RateText(double perHour)
     {
         if (!(perHour > 0)) return "rare";
-        if (perHour < 1) return "under 1/h";
-        if (perHour < 60) return "~" + Math.Round(perHour).ToString(CultureInfo.InvariantCulture) + "/h";
-        var m = perHour / 60;
-        return "~" + (m < 10 ? m.ToString("0.#", CultureInfo.InvariantCulture) : Math.Round(m).ToString(CultureInfo.InvariantCulture)) + "/min";
+        if (perHour < 1) return "under 1 notification per hour";
+        if (perHour < 60) { var h = Math.Round(perHour); return "~" + h.ToString(CultureInfo.InvariantCulture) + (h == 1 ? " notification per hour" : " notifications per hour"); }
+        return "~" + Num(perHour / 60) + " notifications per minute";
     }
 
-    // both ways, for the total under the choice: "~59/h · ~1/min"
+    // both ways, for the Save button: "~6 notifications per hour, ~0.1 per minute"
     public static string BothRates(double perHour)
     {
         if (!(perHour > 0)) return "rare";
-        var h = perHour < 1 ? "under 1/h" : "~" + Math.Round(perHour).ToString(CultureInfo.InvariantCulture) + "/h";
+        var h = perHour < 1 ? "under 1 notification per hour" : "~" + Math.Round(perHour).ToString(CultureInfo.InvariantCulture) + (Math.Round(perHour) == 1 ? " notification per hour" : " notifications per hour");
         var m = perHour / 60;
-        var min = m < 0.1 ? "under 0.1/min" : "~" + (m < 10 ? m.ToString("0.#", CultureInfo.InvariantCulture) : Math.Round(m).ToString(CultureInfo.InvariantCulture)) + "/min";
-        return h + " · " + min;
+        return h + ", " + (m < 0.05 ? "under 0.1" : "~" + Num(m)) + " per minute";
     }
+    private static string Num(double v) => v < 10 ? v.ToString("0.#", CultureInfo.InvariantCulture) : Math.Round(v).ToString(CultureInfo.InvariantCulture);
 
     // What the choice shows ticked: a finished setup shows what the user has; an unfinished one starts from the defaults.
     public async Task<HashSet<string>> CurrentAsync(User u)
@@ -171,13 +193,12 @@ public class SetupService
     public string MenuText(char kind, User u, string siteLink)
     {
         var trial = u.TrialExpiresAt > DateTime.UtcNow && !(u.IsRN4L || (u.IsRegisteredNurse && u.RNExpiresAt > DateTime.UtcNow));
-        var groups = string.Join("\n\n", Groups.Select(g => $"*{Label(g)}* · {RateText(PerHour(g))}\n{Desc(g)}"));
-        var extras = string.Join("\n\n", Extras.Select(x => $"{ExtraButton[x]} · {RateText(PerHour(x))}\n{Desc(x)}"));
+        var all = string.Join("\n\n", Groups.Concat(Extras).Select(g => $"*{Pretty(g)}* · {RateText(PerHour(g))}\n{Desc(g)}"));
         return "*GROUPCHAT: pick your alerts*\n\n"
-             + "Live alerts when top FOMO and Pump.fun traders buy, sell, call or post a thesis, with the contract and trade links:\n\n"
+             + "Live alerts when top FOMO and Pump.fun traders buy, sell, call or post a thesis:\n\n"
              + "👀 | MOONCAT at $85K MC 🟢 traderone bought $2,400\n\n"
-             + (trial ? "Your free trial is on. " : "") + "Pick the trader groups you want:\n\n"
-             + groups + "\n\n*On top of that*\n\n" + extras
+             + (trial ? "Your free trial is on. " : "") + "Pick what you want:\n\n"
+             + all
              + $"\n\nPrefer a bigger screen? [Set it up on the site]({siteLink})";
     }
 
