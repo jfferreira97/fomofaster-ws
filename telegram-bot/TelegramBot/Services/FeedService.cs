@@ -158,6 +158,14 @@ public class FeedService
         _scores = map;
     }
 
+    // X Major alerts live in their own table, read per user by api/manage/xmajor: the stream only says "there is a new one"
+    private long _xmVersion;
+    public void PingXMajor()
+    {
+        Interlocked.Increment(ref _xmVersion);
+        foreach (var c in _clients.Values) c.Signal.Release();
+    }
+
     public void Publish(Notification n, IEnumerable<long> recipientChatIds, double? usdAmount, string? tokenImage = null, string? traderImage = null)
     {
         try
@@ -265,6 +273,7 @@ public class FeedService
 
             var cursor = lastEventId;
             var first = true;
+            var xmSeen = Interlocked.Read(ref _xmVersion);
             while (!ct.IsCancellationRequested)
             {
                 List<Entry> batch;
@@ -284,6 +293,8 @@ public class FeedService
                     await Write(res, e.Id, first && lastEventId == 0 ? "backlog" : "alert",
                         nowRated ? e.Rated : nowFull ? e.Full : e.Free, ct);   // anyone without full access gets the same as the Telegram free tier
                 first = false;
+                var xv = Interlocked.Read(ref _xmVersion);
+                if (xv != xmSeen) { xmSeen = xv; await Write(res, null, "xm", "{}", ct); }
 
                 // Every client is woken by Publish; the timeout only drives the keepalive.
                 await client.Signal.WaitAsync(TimeSpan.FromSeconds(15), ct);

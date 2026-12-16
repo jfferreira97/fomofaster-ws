@@ -17,7 +17,8 @@ function loadIndex() {
 loadIndex();
 
 // DexScreener allows ~300 req/min per IP; a burst gets the whole IP blocked for minutes (Cloudflare 1015 / 429).
-// Back off on any 429 (1 min, doubling up to 15) and keep live search under 40/min so token lookups never starve.
+// Back off on any 429 (1 min, doubling up to 15). Live search keeps to 150/min (half the limit) so token lookups never starve:
+// past that a search waits its turn (up to 90 s) instead of being dropped.
 let blockedUntil = 0, backoff = 60e3; const searchTimes = [];
 async function dex(url, ms) {
   if (Date.now() < blockedUntil) throw new Error('dexscreener backoff');
@@ -38,14 +39,13 @@ async function dexTokens(chain, addrs) {
 }
 async function lookupCa(ca) {
   const chains = ca.startsWith('0x') ? ['base', 'bsc', 'ethereum'] : ['solana'];
-  for (const c of chains) { try { const b = await dexTokens(c, [ca]); if (b[norm(ca)]) return { chain: c, p: b[norm(ca)] }; } catch {} }
-  return null;
+  const rs = await Promise.all(chains.map(c => dexTokens(c, [ca]).then(b => (b[norm(ca)] ? { chain: c, p: b[norm(ca)] } : null)).catch(() => null)));
+  return rs.find(Boolean) || null;
 }
 async function casIn(text) {
-  const out = [];
-  const found = new Set([...(String(text).match(SOL_CA) || []), ...(String(text).match(EVM_CA) || []).map(norm)]);
-  for (const ca of found) { const r = await lookupCa(ca); if (r) out.push({ chain: r.chain, address: norm(ca), symbol: r.p.baseToken.symbol }); }
-  return out;
+  const found = [...new Set([...(String(text).match(SOL_CA) || []), ...(String(text).match(EVM_CA) || []).map(norm)])];
+  const rs = await Promise.all(found.map(ca => lookupCa(ca).then(r => (r ? { chain: r.chain, address: norm(ca), symbol: r.p.baseToken.symbol } : null))));
+  return rs.filter(Boolean);
 }
 const hostOf = (u) => { try { const h = new URL(/^https?:/i.test(u) ? u : 'https://' + u).hostname.toLowerCase().replace(/^www\./, ''); return GENERIC.test(h) ? null : h; } catch { return null; } };
 
@@ -70,9 +70,15 @@ const xOf = (p) => (p.info?.socials || []).map(s => String(s.url || '')).map(u =
 const sitesOf = (p) => (p.info?.websites || []).map(w => hostOf(w.url)).filter(Boolean);
 const igOf = (p) => (p.info?.socials || []).map(s => String(s.url || '')).map(u => (/instagram\.com\/([A-Za-z0-9_.]{1,30})\/?(?:[?#].*)?$/i.exec(u) || [])[1]).filter(Boolean).map(h => h.toLowerCase());
 const regDom = (h) => h.split('.').slice(-2).join('.');
+const SEARCH_PER_MIN = 150;
 async function dexSearch(q) {
-  while (searchTimes.length && Date.now() - searchTimes[0] > 60e3) searchTimes.shift();
-  if (searchTimes.length >= 40) throw new Error('search budget');
+  const t0 = Date.now();
+  for (;;) {
+    while (searchTimes.length && Date.now() - searchTimes[0] > 60e3) searchTimes.shift();
+    if (searchTimes.length < SEARCH_PER_MIN) break;
+    if (Date.now() - t0 > 90e3) throw new Error('search budget');
+    await new Promise(res => setTimeout(res, searchTimes[0] + 60e3 - Date.now() + 50));
+  }
   searchTimes.push(Date.now());
   return (await dex('https://api.dexscreener.com/latest/dex/search?q=' + encodeURIComponent(q), 6000)).pairs || [];
 }
@@ -146,28 +152,39 @@ async function pairToken(addr) {
 }
 // The REAL pinned post: X's own GraphQL as a logged-out guest (rettiwt-api, github.com/Rishikant181/Rettiwt-API), no account
 // involved. user.details gives legacy.pinned_tweet_ids_str + the profile website; tweet.details the post's text and links.
-let rettiwt = null; const pinCache = new Map(); let pinBlockedUntil = 0;
+let rettiwt = null; const pinCache = new Map(), detCache = new Map(); let pinBlockedUntil = 0;
+// the account's X details (id, profile website, pinned post ids), shared by everything that needs them: one read per account per 6 h
+function userDetails(h) {
+  const c = detCache.get(h); if (c && Date.now() - c.at < 6 * 3600e3) return c.p;
+  const p = (async () => {
+    if (Date.now() < pinBlockedUntil) return null;
+    try { if (!rettiwt) { const { Rettiwt } = require('rettiwt-api'); rettiwt = new Rettiwt({ timeout: 10000 }); } return (await rettiwt.user.details(h)) || null; }
+    catch (e) { const lim = /429|rate/i.test(String(e?.message || e?.status || e)); if (lim) { xStats.pinLimited++; pinBlockedUntil = Date.now() + 15 * 60e3; } else xStats.pinFail++; detCache.delete(h); return null; }
+  })();
+  detCache.set(h, { at: Date.now(), p }); return p;
+}
+const siteOfUser = (u) => u?._raw?.legacy?.entities?.url?.urls?.[0]?.expanded_url || null;
 async function pinnedOf(h) {
   const c = pinCache.get(h); if (c && Date.now() - c.at < 6 * 3600e3) return c.v;
-  if (Date.now() < pinBlockedUntil) return null;
-  try {
-    if (!rettiwt) { const { Rettiwt } = require('rettiwt-api'); rettiwt = new Rettiwt({ timeout: 10000 }); }
-    const u = await rettiwt.user.details(h);
-    const v = { id: u?.id || null, site: u?._raw?.legacy?.entities?.url?.urls?.[0]?.expanded_url || null, texts: [] };
-    for (const id of (u?.pinnedTweets || []).slice(0, 2)) {
-      const t = await rettiwt.tweet.details(id).catch(() => null); if (!t) continue;
-      const urls = (t._raw?.legacy?.entities?.urls || []).map(x => x.expanded_url || '');
-      v.texts.push([t.fullText || '', ...urls, ...(t.entities?.urls || []), t.quoted?.fullText || ''].join(' '));
-    }
-    xStats.pinOk++; pinCache.set(h, { at: Date.now(), v }); return v;
-  } catch (e) { const lim = /429|rate/i.test(String(e?.message || e?.status || e)); if (lim) { xStats.pinLimited++; pinBlockedUntil = Date.now() + 15 * 60e3; } else xStats.pinFail++; return null; }
+  const u = await userDetails(h); if (!u) return null;
+  const v = { id: u.id || null, site: siteOfUser(u), texts: [] };
+  // both pinned posts at once
+  const ts = await Promise.all((u.pinnedTweets || []).slice(0, 2).map(id => rettiwt.tweet.details(id).catch(() => null)));
+  for (const t of ts) {
+    if (!t) continue;
+    const urls = (t._raw?.legacy?.entities?.urls || []).map(x => x.expanded_url || '');
+    v.texts.push([t.fullText || '', ...urls, ...(t.entities?.urls || []), t.quoted?.fullText || ''].join(' '));
+  }
+  xStats.pinOk++; pinCache.set(h, { at: Date.now(), v }); return v;
 }
 async function timelineCas(h) {
+  // the recent posts are read as soon as the account id is known, alongside the pinned posts, not after them
+  const tlP = userDetails(h).then(u => timeline(h, u?.id || null));
   const pin = await pinnedOf(h);
   const tagsIn = (texts) => texts.flatMap(t => (t.match(/\$[A-Za-z][A-Za-z0-9]{1,9}\b/g) || []).map(s => s.slice(1).toLowerCase()));
   const pinTags = tagsIn(pin?.texts || []);
   if (pin?.texts.length) { const c = await casLoose(pin.texts.join(' ')); if (c.length) return { cas: c.slice(0, 2).map(t => ({ ...t, src: 'pinned-ca' })), site: pin.site, tags: pinTags }; }
-  const tl = await timeline(h, pin?.id); if (!tl || !tl.length) return { cas: [], site: pin?.site || null, tags: pinTags };
+  const tl = await tlP; if (!tl || !tl.length) return { cas: [], site: pin?.site || null, tags: pinTags };
   const own = tl.filter(t => t.author === h);
   const site = pin?.site || own.find(t => t.site)?.site || null;
   const tags = [...new Set([...pinTags, ...tagsIn(own.slice(0, 20).map(t => t.text))])];
@@ -183,28 +200,64 @@ async function timelineCas(h) {
   return { cas: [], site, tags };
 }
 
+// A roundup naming 40+ accounts would fire ~4 X reads + ~3 searches per unknown account at once: run at most 6 accounts
+// at a time, the rest queue behind them (each still alerts as soon as its own lookup ends).
+const LIVE_MAX = 6; let liveRunning = 0; const liveQueue = [];
+async function liveSlot(fn) {
+  if (liveRunning >= LIVE_MAX) await new Promise(res => liveQueue.push(res));
+  liveRunning++;
+  try { return await fn(); } finally { liveRunning--; const next = liveQueue.shift(); if (next) next(); }
+}
+const LEARNED_F = path.join(DIR, 'learned-handles.json');
+const learned = (() => { try { return JSON.parse(fs.readFileSync(LEARNED_F, 'utf8')); } catch { return {}; } })();
 async function byHandle(h, live = true) {
   h = String(h).toLowerCase();
   const hit = dominant(handles[h] || []).map(t => ({ ...t, src: 'token-x' }));
   if (hit.length || !live || (handles[h] || []).length) return hit;
-  let prof = null;
-  if (profileFn) { try { prof = await profileFn(h); } catch {} }
+  const kept = learned[h]; if (kept && Date.now() - kept.at < 3 * 86400e3) return kept.c;
+  const c = await liveSlot(() => byHandleLive(h));
+  if (c.length) {
+    learned[h] = { at: Date.now(), c };
+    for (const [k, v] of Object.entries(learned)) if (Date.now() - v.at > 3 * 86400e3) delete learned[k];
+    try { fs.writeFileSync(LEARNED_F, JSON.stringify(learned)); } catch {}
+  }
+  return c;
+}
+// the token's own metadata must name that account: its X link, or (when its X link is a community, as on $HeavyPulp:
+// a big account replied to a brand, the coin lists an X community + the brand's site + its instagram) its own
+// website's name or its instagram handle equal to the handle
+function ownsFor(h) {
+  const flat = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return (p) => xOf(p).includes(h)
+    || (flat(h).length >= 5 && (sitesOf(p).some(s => flat(regDom(s).split('.')[0]) === flat(h)) || igOf(p).some(i => flat(i) === flat(h) || flat(i) === 'the' + flat(h))));
+}
+async function byHandleLive(h) {
+  // Every source starts at once (bio, pinned + recent posts, the profile website, the name search); the answer is still taken in
+  // order of strength. One after the other they took ~2 s for a new account found by its profile website.
+  const owns = ownsFor(h);
+  const profP = profileFn ? Promise.resolve().then(() => profileFn(h)).catch(() => null) : Promise.resolve(null);
+  const bioP = profP.then(prof => (prof ? casIn([prof.description, prof.bioDescription].join(' ')) : [])).catch(() => []);
+  const tlP = timelineCas(h);
+  const siteP = userDetails(h).then(u => { const s = siteOfUser(u); return s ? byDomainLive(s, true).then(l => ({ s, l })) : null; }).catch(() => null);
+  const nameP = profP.then(prof => liveSearch('h:' + h, termsFor(h, [prof?.name || null]), owns, 'search-x')).catch(() => []);
+  const prof = await profP;
   // a CA in the account's own bio is the strongest live link
-  const bioCa = prof ? (await casIn([prof.description, prof.bioDescription].join(' '))).map(t => ({ ...t, src: 'bio-ca' })) : [];
+  const bioCa = (await bioP).map(t => ({ ...t, src: 'bio-ca' }));
   if (bioCa.length) return bioCa.slice(0, 2);
   // then its pinned / recent posts, and the website on its profile
-  const tl = await timelineCas(h);
+  const tl = await tlP;
   if (tl.cas.length) return tl.cas;
-  if (tl.site) { const s = await byDomainLive(tl.site, true); if (s.length) return s.map(t => ({ ...t, src: 'profile-site', site: hostOf(tl.site) })); }
-  const name = prof?.name || null;
-  // the token's own metadata must name that account: its X link, or (when its X link is a community, as on $HeavyPulp:
-  // a big account replied to a brand, the coin lists an X community + the brand's site + its instagram) its own
-  // website's name or its instagram handle equal to the handle
-  const flat = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const owns = (p) => xOf(p).includes(h)
-    || (flat(h).length >= 5 && (sitesOf(p).some(s => flat(regDom(s).split('.')[0]) === flat(h)) || igOf(p).some(i => flat(i) === flat(h) || flat(i) === 'the' + flat(h))));
-  // the $TICKERs the account posts are search terms too (the coin's metadata must still name the account)
-  return liveSearch('h:' + h, [...new Set([...termsFor(h, [name]), ...tl.tags.slice(0, 2)])], owns, 'search-x');
+  if (tl.site) {
+    const early = await siteP;
+    const s = early && hostOf(early.s) === hostOf(tl.site) ? early.l : await byDomainLive(tl.site, true);
+    if (s.length) return s.map(t => ({ ...t, src: 'profile-site', site: hostOf(tl.site) }));
+  }
+  // then the name search (it ran alongside), then the $TICKERs the account posts (the coin's metadata must still name the account)
+  const byName = await nameP;
+  if (byName.length) return byName;
+  const base = termsFor(h, [prof?.name || null]);
+  const tags = tl.tags.slice(0, 2).filter(t => !base.includes(t));
+  return tags.length ? liveSearch('ht:' + h, tags, owns, 'search-x') : [];
 }
 function byDomain(u) {
   const h = hostOf(u); if (!h) return [];
@@ -230,10 +283,13 @@ async function resolvePost(post, { live = true, tm = null } = {}) {
   if (post.subHandle && post.subHandle.toLowerCase() !== who) targets.set(post.subHandle.toLowerCase(), how);
   for (const m of post.mentions || []) if (m.toLowerCase() !== who && !targets.has(m.toLowerCase())) targets.set(m.toLowerCase(), 'mention');
   for (const u of urls) { const m = /(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/?$/i.exec(u); if (m && !targets.has(m[1].toLowerCase())) targets.set(m[1].toLowerCase(), 'link'); }
-  for (const [h, kind] of targets) add(kind, '@' + h, await tt('byHandle', byHandle(h, live)));
-  add('ca-in-post', null, (await tt('casIn', casIn([post.text, ...urls].join(' ')))).map(t => ({ ...t, src: 'post-ca' })));
-  if (post.subText || post.subUrls?.length) add(how + '-ca', post.subHandle ? '@' + post.subHandle : null, (await tt('casIn', casIn([post.subText, ...(post.subUrls || [])].join(' ')))).map(t => ({ ...t, src: 'sub-ca' })));
-  for (const u of [...urls, ...(post.subUrls || [])]) add('website', hostOf(u), (await tt('byDomainLive', byDomainLive(u, live))).map(t => ({ ...t, src: t.src === 'search-site' ? 'search-site' : 'post-site', site: hostOf(u) })));
+  const jobs = [];
+  for (const [h, kind] of targets) jobs.push([kind, '@' + h, tt('byHandle', byHandle(h, live))]);
+  jobs.push(['ca-in-post', null, tt('casIn', casIn([post.text, ...urls].join(' '))).then(l => l.map(t => ({ ...t, src: 'post-ca' })))]);
+  if (post.subText || post.subUrls?.length) jobs.push([how + '-ca', post.subHandle ? '@' + post.subHandle : null, tt('casIn', casIn([post.subText, ...(post.subUrls || [])].join(' '))).then(l => l.map(t => ({ ...t, src: 'sub-ca' })))]);
+  for (const u of [...urls, ...(post.subUrls || [])]) jobs.push(['website', hostOf(u), tt('byDomainLive', byDomainLive(u, live)).then(l => l.map(t => ({ ...t, src: t.src === 'search-site' ? 'search-site' : 'post-site', site: hostOf(u) })))]);
+  const lists = await Promise.all(jobs.map(j => j[2]));
+  jobs.forEach((j, i) => add(j[0], j[1], lists[i]));
   // one entry per token, strongest reason first
   const seen = new Set();
   return out.filter(c => { const k = c.chain + ':' + norm(c.address); if (seen.has(k)) return false; seen.add(k); return true; });

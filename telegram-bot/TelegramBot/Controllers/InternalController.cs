@@ -17,8 +17,9 @@ public class InternalController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly ITelegramService _telegram;
+    private readonly FeedService _feed;
 
-    public InternalController(AppDbContext db, ITelegramService telegram) { _db = db; _telegram = telegram; }
+    public InternalController(AppDbContext db, ITelegramService telegram, FeedService feed) { _db = db; _telegram = telegram; _feed = feed; }
 
     private bool Local()
     {
@@ -133,6 +134,25 @@ public class InternalController : ControllerBase
         _db.XMajorAlerts.Add(stored);
         await _db.SaveChangesAsync();
         _ = Task.Run(() => _telegram.SendXMajorAlertAsync(stored));   // to the users on Telegram, in the background: the sidecar gets its answer now
+        _feed.PingXMajor();   // open feeds reload the X Major tab now, not at their next 2-minute refresh
+        return Ok(new { ok = true });
+    }
+
+    public record XMajorCardIn(string Key, System.Text.Json.JsonElement Card);
+
+    // POST api/internal/xmajor/card: the post's card when it came after the alert (the sidecar no longer holds the alert for it).
+    [HttpPost("xmajor/card")]
+    public async Task<IActionResult> XMajorCard([FromBody] XMajorCardIn c)
+    {
+        if (!Local()) return NotFound();
+        if (c.Card.ValueKind != System.Text.Json.JsonValueKind.Object) return BadRequest();
+        var a = await _db.XMajorAlerts.FirstOrDefaultAsync(x => x.Key == c.Key);
+        if (a is null) return NotFound();
+        var raw = c.Card.GetRawText();
+        if (raw.Length > 20000) return Ok(new { ok = false, tooBig = true });
+        a.CardJson = raw;
+        await _db.SaveChangesAsync();
+        _feed.PingXMajor();
         return Ok(new { ok = true });
     }
 

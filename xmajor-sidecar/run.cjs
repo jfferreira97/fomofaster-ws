@@ -50,10 +50,16 @@ let axPage = null;
 const pages = {}; // Axiom tab per account port, for social-tracker calls (untrack)
 // health counters for the 30-min self check (no Claude, no cost): it only writes to the owner when something is broken
 const health = { profOk: 0, profFail: 0, tweets: 0, dexFail: 0, dexOk: 0 };
-const profCache = new Map();
+const profCache = new Map(), profPending = new Map();
 async function xProfile(h, bg = false) {
   h = String(h).replace(/^@/, '').toLowerCase();
   const hit = profCache.get(h); if (hit && Date.now() - hit.at < 6 * 3600e3) return hit.u;
+  if (profPending.has(h)) return profPending.get(h);
+  const pr = xProfileFetch(h, bg).finally(() => profPending.delete(h));
+  profPending.set(h, pr);
+  return pr;
+}
+async function xProfileFetch(h, bg) {
   let u = null;
   try {
     u = await axPage.evaluate(async (h) => { const r = await fetch('https://api.axiom.trade/wo/twitter-user-info-v2?twitterHandle=' + encodeURIComponent(h) + '&v=2', { credentials: 'include', signal: AbortSignal.timeout(6000) }); return r.ok ? r.json() : null; }, h);
@@ -310,14 +316,37 @@ async function removedForEveryone(address) {
     return r.ok && (await r.json()).removed === true;
   } catch { return false; }
 }
+// the post; a repost's own id is often not served to a guest, so then the original (subId), then the account it touched
+const cards = new Map();
+function cardFor(tweetId, subId, target) {
+  const k = [tweetId, subId, target].join('|');
+  const hit = cards.get(k); if (hit) return hit.p;
+  const p = (async () => {
+    let card = tweetId ? await X.tweetCard(tweetId) : null;
+    if (!card && subId) card = await X.tweetCard(subId);
+    if (!card && target && String(target).startsWith('@')) card = await X.profileCard(target);
+    return card;
+  })().catch(() => null);
+  cards.set(k, { at: Date.now(), p });
+  for (const [kk, v] of cards) if (Date.now() - v.at > 10 * 60e3) cards.delete(kk);
+  return p;
+}
+// what the checks after the token lookup will ask, asked right away and side by side: the VIP's profile, the touched
+// account's profile and the post card (each lookup is shared with the check that needs it, so nothing runs twice)
+function warmUp(src, cands) {
+  xProfile(src.handle).catch(() => {});
+  for (const t of new Set(cands.map(c => c.target).filter(t => t && String(t).startsWith('@')))) xProfile(t).catch(() => {});
+  const t0 = cands.find(c => c.target && String(c.target).startsWith('@'))?.target || null;
+  cardFor(src.tweetId || null, src.subId || null, t0);
+}
 async function publishAlert(s) {
   s.id = s.id || Date.now().toString(36);
-  // the post; a repost's own id is often not served to a guest, so then the original (subId), then the account it touched
   const tc0 = Date.now();
-  let card = s.tweetId ? await X.tweetCard(s.tweetId) : null;
-  if (!card && s.subId) card = await X.tweetCard(s.subId);
-  if (!card && s.target && String(s.target).startsWith('@')) card = await X.profileCard(s.target);
-  if (s.timing) s.timing.card = Date.now() - tc0;
+  const cardP = cardFor(s.tweetId || null, s.subId || null, s.target && String(s.target).startsWith('@') ? s.target : null);
+  const NONE = Symbol('none');
+  let card = await Promise.race([cardP, Promise.resolve(NONE)]);
+  const late = card === NONE; if (late) card = null;
+  if (s.timing) s.timing.card = late ? 'later' : Date.now() - tc0;
   const tb0 = Date.now();
   await toBackend('alert', {
     key: s.id, at: new Date(s.at).toISOString(), who: s.who, whoFollowers: s.followers ?? null, why: s.vip ? String(s.vip).replace(/\s*Axiom\b/g, '') : null, how: s.how, type: s.type || null, act: ACT(s),
@@ -327,13 +356,15 @@ async function publishAlert(s) {
     tweetId: s.tweetId || null, subHandle: s.subHandle || null, subId: s.subId || null, confluence: s.confluence || null, card,
   });
   if (s.timing) s.timing.backend = Date.now() - tb0;
+  // the card when it is there: the feed shows a default card from the alert until then
+  if (late) cardP.then(c => { if (c) toBackend('card', { key: s.id, card: c }); });
 }
 
 // one TIMING line + one data/timings.jsonl line per alert, after publishAlert has finished
 function logTiming(s, arrivedMs) {
   try {
     const t = s.timing || {}; t.total = Date.now() - (arrivedMs || s.at);
-    const f = (v) => (v == null ? '-' : v + 'ms');
+    const f = (v) => (v == null ? '-' : typeof v === 'number' ? v + 'ms' : v);
     log('TIMING', '@' + s.who, '$' + s.symbol, 'x=' + f(t.x), 'resolve=' + f(t.resolve), 'dex=' + f(t.dex), 'owns=' + f(t.owns), 'evidence=' + f(t.evidence), 'worthy=' + f(t.worthy), 'tg=' + f(t.tg), 'card=' + f(t.card), 'backend=' + f(t.backend), 'total=' + f(t.total));
     append('timings.jsonl', { at: new Date().toISOString(), who: s.who, symbol: s.symbol, how: s.how, timing: t });
   } catch {}
@@ -437,6 +468,7 @@ async function evidence(c, p, src) {
 
 const signals = new Map();
 async function emit(src, cands) {
+  if (cands.length && relevant(src.handle)) warmUp(src, cands);   // only accounts past the VIP bar can alert
   const alerted = new Set(); // one alert per project: the same coin on two chains (BMT on solana + bsc) was two alerts
   for (const c of cands) {
     const key = src.handle + '|' + R.norm(c.address);
@@ -488,8 +520,30 @@ async function onAxiomFrame(raw) {
     append('tweets.jsonl', t); health.tweets++;
     if (SCANNERS.has(who)) return;
     const tm = {}, tr0 = Date.now();
+    // the poster's follower count is read while the coin is looked up, not after (a first-seen poster cost 824 ms after the lookup)
+    if (relevant(who) && followers[who] == null) followersOf(who).catch(() => {});
+    // Axiom cuts long posts ("…") and lists only the mentions it kept: a big account's monthly roundup named a project
+    // at character 2200 of 4091 and we never saw it. For an account that can alert, read the whole post from X first.
+    if (/…\s*$/.test(t.text) && relevant(who)) {
+      const tf0 = Date.now();
+      const full = await X.tweetCard(t.id).catch(() => null);
+      if (full && full.text && full.text.length > t.text.length) {
+        t.text = full.text;
+        t.mentions = [...new Set([...t.mentions, ...(full.text.match(/@(\w{1,15})/g) || []).map(m => m.slice(1).toLowerCase())])];
+        t.urls = [...new Set([...t.urls, ...(full.text.match(/https?:\/\/[^\s)]+/g) || [])])];
+        tm.fullText = Date.now() - tf0;
+        log('full text @' + who, t.id, full.text.length + ' chars,', t.mentions.length, 'mentions', tm.fullText + 'ms');
+      }
+    }
+    const srcOf = () => ({ handle: who, arrivedMs: arrived, tweetId: t.id, type: t.type, subId: t.subId, subHandle: t.subHandle, text: t.text, latMs: t.latMs, resolveMs: Date.now() - tr0, resolveParts: tm });
+    // every account a VIP names gets the full live lookup. A roundup (8+ accounts) alerts its indexed coins first,
+    // then the live pass runs queued in resolve.cjs; coins already alerted are skipped by emit
+    if (relevant(who) && t.mentions.length > 8) {
+      await emit(srcOf(), await R.resolvePost(t, { live: false, tm }));
+      log('roundup @' + who, t.id, t.mentions.length, 'accounts, live pass');
+    }
     const cands = await R.resolvePost(t, { live: relevant(who), tm });
-    await emit({ handle: who, arrivedMs: arrived, tweetId: t.id, type: t.type, subId: t.subId, subHandle: t.subHandle, text: t.text, latMs: t.latMs, resolveMs: Date.now() - tr0, resolveParts: tm }, cands);
+    await emit(srcOf(), cands);
     remember(t);
   } else {
     const p = e.payload || {};
@@ -500,8 +554,9 @@ async function onAxiomFrame(raw) {
     append('events.jsonl', o);
     if (e.kind === 'following_update' && target) {
       const tr0 = Date.now();
-      const c = [...(await R.byHandle(target, relevant(who))), ...(await R.casIn(o.targetBio || '')).map(x => ({ ...x, src: 'bio-ca' })), ...(await R.casIn(o.targetUrl || '')).map(x => ({ ...x, src: 'profile-link-ca' })),
-        ...(o.targetUrl ? (await R.byDomainLive(o.targetUrl, relevant(who))).map(x => ({ ...x, src: x.src === 'search-site' ? 'search-site' : 'profile-site', site: o.targetUrl })) : [])]
+      const [byH, bioCa, urlCa, site] = await Promise.all([R.byHandle(target, relevant(who)), R.casIn(o.targetBio || ''), R.casIn(o.targetUrl || ''), o.targetUrl ? R.byDomainLive(o.targetUrl, relevant(who)) : []]);
+      const c = [...byH, ...bioCa.map(x => ({ ...x, src: 'bio-ca' })), ...urlCa.map(x => ({ ...x, src: 'profile-link-ca' })),
+        ...site.map(x => ({ ...x, src: x.src === 'search-site' ? 'search-site' : 'profile-site', site: o.targetUrl }))]
         .map(x => ({ ...x, how: 'follow', target: '@' + target.toLowerCase(), profileUrl: o.targetUrl, profileBio: o.targetBio, profileFollowers: o.targetFollowers }));
       log('FOLLOW @' + who, '-> @' + target, '(' + o.targetFollowers + ')', c.length ? 'HAS TOKEN' : '');
       await emit({ handle: who, arrivedMs: arrived, resolveMs: Date.now() - tr0 }, c);
