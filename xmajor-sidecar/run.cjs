@@ -318,8 +318,11 @@ async function publishAlert(s) {
   });
 }
 
+// The alerts live on the site's X Major tab since 2026-12-15; the owner asked (2026-12-16) for no more copies in the admin Telegram.
+// XMAJOR_TELEGRAM=1 in .env turns them back on.
+const TG_ON = process.env.XMAJOR_TELEGRAM === '1';
 async function notifyOwner(s) {
-  if (!process.env.ADMIN_BOT_TOKEN || !process.env.ALERT_CHAT_ID) return;
+  if (!TG_ON || !process.env.ADMIN_BOT_TOKEN || !process.env.ALERT_CHAT_ID) return;
   // Telegram turns bare @name into a TELEGRAM user link and $SYM into its own search: wrap every one in an explicit link
   const chart = `https://dexscreener.com/${s.chain}/${s.address}`;
   const xl = (t) => esc(t).replace(/(^|[^\w/])@(\w{1,15})/g, (m, pre, h) => `${pre}<a href="https://x.com/${h}">@${h}</a>`)
@@ -552,7 +555,7 @@ async function vipWinCases() {
       const html = `✅ <b>X Major Interaction case</b> · <a href="https://dexscreener.com/${s.chain}/${s.address}">$${esc(s.symbol)}</a> reached ${x.toFixed(1)}x (${fmtK(s.start.mc)} → ${fmtK(s.peakMc)} mc) ${took} after @${esc(s.who)} ${verbOf(s)} it\n<code>${s.address}</code>`;
       log('VIP CASE', '$' + s.symbol, '@' + s.who, step + 'x');
       fs.appendFileSync(path.join(DIR, 'vip-cases.jsonl'), JSON.stringify({ at: new Date().toISOString(), who: s.who, how: s.how, target: s.target || null, symbol: s.symbol, address: s.address, chain: s.chain, alertAt: new Date(s.at).toISOString(), startMc: s.start.mc, peakMc: s.peakMc, step, tweetId: s.tweetId || null }) + '\n');
-      try {
+      if (TG_ON) try {
         await fetch(`https://api.telegram.org/bot${process.env.ADMIN_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: process.env.ALERT_CHAT_ID, text: html, parse_mode: 'HTML', disable_web_page_preview: true, ...(s.tgMsgId ? { reply_to_message_id: s.tgMsgId, allow_sending_without_reply: true } : {}) }), signal: AbortSignal.timeout(10000) });
       } catch (e) { log('wincase tg', e.message); }
     }
