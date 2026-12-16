@@ -172,7 +172,7 @@ public class ManageController : ControllerBase
         var (user, error) = await ResolveSubscriberAsync();
         if (user == null) return error!;
         var on = await setup.CurrentAsync(user);
-        object Opt(string id) => new { id, label = SetupService.Label(id), desc = SetupService.Desc(id), perHour = Math.Round(setup.PerHour(id), 2), on = on.Contains(id) };
+        object Opt(string id) => new { id, label = SetupService.Pretty(id), desc = SetupService.Desc(id), perHour = Math.Round(setup.PerHour(id), 2), on = on.Contains(id) };
         return Ok(new { status = "success", groups = SetupService.Groups.Select(Opt), extras = SetupService.Extras.Select(Opt) });
     }
 
