@@ -1619,7 +1619,16 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
       for (const l of chk) ul.append(el('li', null, l));
       dt.append(sm, ul); tb.append(dt);
     }
-    if (card) { const c = el('div', 'xmcard'); c.innerHTML = card.profile ? xProfile(card) : xTweet(card); if (!card.profile) xmHi(c, x); tb.append(c); }
+    if (card) {
+      const c = el('div', 'xmcard'); c.innerHTML = card.profile ? xProfile(card) : xTweet(card);
+      if (!card.profile) {
+        xmHi(c, x);
+        // a long post folds behind "Show more": when the first highlight sits past the fold (an account named at character 2200 of a roundup), open it
+        const tt = c.querySelector('.twt.clip'), mk = tt?.querySelector('mark.xmhl');
+        if (mk) { const pre = document.createRange(); pre.setStart(tt, 0); pre.setEndBefore(mk); if (pre.toString().length > 300) { tt.classList.remove('clip'); if (tt.nextElementSibling?.classList.contains('twmore')) tt.nextElementSibling.remove(); } }
+      }
+      tb.append(c);
+    }
     else if (x.text) { const q = el('div', 'full'); q.textContent = x.text; tb.append(q); }
     const acts = el('div', 'xmacts');
     acts.append(xmMuteMenu(x));
@@ -1769,6 +1778,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
     es.addEventListener('hello', (ev) => { const h = JSON.parse(ev.data); track('tier:' + h.tier); setTier(h.tier, h.delaySec); dot.className = 'dot live'; dot.title = 'live'; backoff = 1000; });
     es.addEventListener('backlog', (ev) => { backlogBuf.push(JSON.parse(ev.data)); clearTimeout(backlogTimer); backlogTimer = setTimeout(flushBacklog, 60); });
     es.addEventListener('alert', (ev) => { flushBacklog(); add(JSON.parse(ev.data), true); });
+    es.addEventListener('xm', () => { if (st.xm) xmLoad(); });   // a new X Major alert (or its post's card): reload the tab now
     es.onerror = () => { dot.className = 'dot retry'; dot.title = 'reconnecting'; es.close(); setTimeout(connect, backoff); backoff = Math.min(backoff * 2, 15000); };
   }
 
