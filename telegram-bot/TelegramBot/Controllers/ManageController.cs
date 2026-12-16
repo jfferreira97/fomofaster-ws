@@ -165,6 +165,31 @@ public class ManageController : ControllerBase
         return Ok(new { status = "success", codeResult, payment = PaymentShape(quote) });
     }
 
+    // ---- First setup (SetupService): whose alerts, with how many an hour each brings ----
+    [HttpGet("setup")]
+    public async Task<IActionResult> GetSetup([FromServices] SetupService setup)
+    {
+        var (user, error) = await ResolveSubscriberAsync();
+        if (user == null) return error!;
+        var on = await setup.CurrentAsync(user);
+        object Opt(string id) => new { id, label = SetupService.Label(id), desc = SetupService.Desc(id), perHour = Math.Round(setup.PerHour(id), 2), on = on.Contains(id) };
+        return Ok(new { status = "success", groups = SetupService.Groups.Select(Opt), extras = SetupService.Extras.Select(Opt) });
+    }
+
+    public record SetupRequest(List<string>? Groups, Dictionary<string, bool>? Extras);
+
+    [HttpPost("setup")]
+    public async Task<IActionResult> SaveSetup([FromBody] SetupRequest req, [FromServices] SetupService setup)
+    {
+        var (user, error) = await ResolveSubscriberAsync();
+        if (user == null) return error!;
+        var on = (req.Groups ?? new()).Where(SetupService.Groups.Contains).ToHashSet();
+        foreach (var x in SetupService.Extras) if (req.Extras != null && req.Extras.TryGetValue(x, out var v) && v) on.Add(x);
+        if (on.Count == 0) return BadRequest(new { status = "error", message = "Pick at least one" });
+        await setup.ApplyAsync(user.Id, on);
+        return Ok(new { status = "success" });
+    }
+
     [HttpGet("me")]
     public async Task<IActionResult> GetMe()
     {
@@ -176,6 +201,7 @@ public class ManageController : ControllerBase
             status = "success",
             user = new { chatId = user.ChatId, username = user.Username, firstName = user.FirstName },
             access = HasRatings(user) ? "full" : "trial",
+            configured = user.SetupState == SetupStates.Done,   // false: the page shows the first setup instead of the dashboard
             settings = new
             {
                 autoFollowFomoTraders = user.AutoFollowFomoTraders,

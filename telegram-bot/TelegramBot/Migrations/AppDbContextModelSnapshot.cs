@@ -994,6 +994,9 @@ namespace TelegramBot.Migrations
                     b.Property<DateTime?>("RNExpiresAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("SetupState")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTime?>("ReferredAt")
                         .HasColumnType("TEXT");
 

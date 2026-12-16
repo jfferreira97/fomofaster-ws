@@ -1,4 +1,5 @@
 using System.Net;
+using Telegram.Bot;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TelegramBot.Data;
@@ -26,6 +27,42 @@ public class InternalController : ControllerBase
         foreach (var h in new[] { "X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "CF-Connecting-IP", "Forwarded" })
             if (Request.Headers.ContainsKey(h)) return false;
         return true;
+    }
+
+    // POST api/internal/setup/broadcast?chatId=<one chat>|all=true[&dry=true]
+    // The one-off setup menu ("pick whose alerts you get") to users whose setup is pending and whose alerts keep coming meanwhile
+    // (SetupState 1, active). chatId sends it to that one chat whatever its state (a preview); all=true sends it to every such user.
+    [HttpPost("setup/broadcast")]
+    public async Task<IActionResult> SetupBroadcast([FromQuery] long? chatId, [FromQuery] bool all, [FromQuery] bool dry,
+        [FromServices] SetupService setup, [FromServices] WebSessionService sessions, [FromServices] Telegram.Bot.ITelegramBotClient bot,
+        [FromServices] IUserService users)
+    {
+        if (!Local()) return NotFound();
+        if (chatId == null && !all) return BadRequest(new { error = "chatId or all=true" });
+        var targets = chatId != null
+            ? await _db.Users.AsNoTracking().Where(u => u.ChatId == chatId).ToListAsync()
+            : await _db.Users.AsNoTracking().Where(u => u.IsActive && u.SetupState == SetupStates.Pending).ToListAsync();
+        if (dry) return Ok(new { count = targets.Count });
+        int sent = 0, failed = 0;
+        foreach (var u in targets)
+        {
+            try
+            {
+                var token = await sessions.CreateLoginLinkTokenAsync(u.ChatId);
+                var link = $"https://groupchat-bot.tech/manage?t={Uri.EscapeDataString(token).Replace("_", "%5F")}";
+                await bot.SendTextMessageAsync(u.ChatId, setup.MenuText('e', u, link),
+                    parseMode: Telegram.Bot.Types.Enums.ParseMode.Markdown, disableWebPagePreview: true,
+                    replyMarkup: setup.MenuKeyboard('e', new HashSet<string>(SetupService.Defaults)));
+                sent++;
+            }
+            catch (Telegram.Bot.Exceptions.ApiRequestException ex) when (ex.Message.Contains("bot was blocked by the user") || ex.Message.Contains("user is deactivated") || ex.Message.Contains("chat not found"))
+            {
+                failed++; await users.DeactivateUserAsync(u.ChatId);
+            }
+            catch (Exception) { failed++; }
+            await Task.Delay(120);
+        }
+        return Ok(new { sent, failed });
     }
 
     // GET api/internal/alerts?sinceMinutes=360&types=CUSTOM_Lock,CUSTOM_Trending

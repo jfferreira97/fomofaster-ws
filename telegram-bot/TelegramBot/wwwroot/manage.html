@@ -74,6 +74,38 @@
 
     /* ---------- Login / subscribe gate ---------- */
     #loginScreen, #subscribeScreen { text-align: center; padding: 110px 16px 60px; }
+    /* ---------- First setup: whose alerts a new (or returning) user gets. Nothing is sent before it is saved. ---------- */
+    #setupScreen { padding: 56px 16px 60px; }
+    .su { max-width: 520px; margin: 0 auto; }
+    .su .gate-logo { width: 52px; height: 52px; margin-bottom: 16px; }
+    .su h2 { text-align: center; font-size: 26px; line-height: 1.15; letter-spacing: -.03em; font-weight: 800; }
+    .su .su-sub { text-align: center; color: var(--text-dim); font-size: 14px; margin: 8px auto 22px; max-width: 400px; }
+    .su-lbl { font: 600 11px 'IBM Plex Mono', monospace; letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); margin: 18px 2px 8px; }
+    .su-list { display: flex; flex-direction: column; gap: 6px; }
+    .su-opt { display: grid; grid-template-columns: 22px 1fr auto; align-items: center; gap: 12px; width: 100%; text-align: left; cursor: pointer;
+        background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 12px 14px; color: var(--text); font: inherit; }
+    .su-opt:hover { border-color: #2c3846; }
+    .su-opt .bx { width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid #3a4656; display: grid; place-items: center; }
+    .su-opt .bx::after { content: ''; width: 9px; height: 5px; border-left: 2px solid var(--bg); border-bottom: 2px solid var(--bg); transform: rotate(-45deg) translate(1px, -1px); opacity: 0; }
+    .su-opt.on { border-color: var(--accent-dim); background: #15130e; }
+    .su-opt.on .bx { background: var(--accent); border-color: var(--accent); }
+    .su-opt.on .bx::after { opacity: 1; }
+    .su-opt b { display: block; font-size: 14.5px; font-weight: 700; }
+    .su-opt small { display: block; color: var(--text-dim); font-size: 12.5px; margin-top: 2px; line-height: 1.35; }
+    .su-rate { font: 500 12px 'IBM Plex Mono', monospace; color: var(--text-dim); white-space: nowrap; }
+    .su-opt.on .su-rate { color: var(--text); }
+    .su-extra { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    .su-extra .su-opt { grid-template-columns: 18px 1fr; padding: 10px 11px; gap: 9px; }
+    .su-extra .su-opt b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .su-extra .su-rate { font-size: 11px; }
+    .su-foot { margin-top: 22px; }
+    .su-total { text-align: center; color: var(--text-dim); font-size: 13px; margin-bottom: 10px; }
+    .su-total b { color: var(--text); }
+    .su-go { display: block; width: 100%; border: 0; border-radius: var(--radius-lg); padding: 14px; font-size: 15px; font-weight: 700; font-family: inherit; cursor: pointer;
+        background: var(--accent); color: #1a1406; }
+    .su-go:disabled { opacity: .45; cursor: default; }
+    .su-note { text-align: center; color: var(--text-faint); font-size: 12px; margin-top: 10px; }
+    @media (max-width: 420px) { .su-extra { grid-template-columns: 1fr; } .su h2 { font-size: 23px; } }
     .gate-logo { width: 64px; height: 64px; border-radius: 14px; margin: 0 auto 20px; display: block; }
     #loginScreen .login-eyebrow, #subscribeScreen .login-eyebrow {
         font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: .12em;
@@ -1314,6 +1346,23 @@
     </div>
 </div>
 
+<div id="setupScreen" style="display:none;">
+    <div class="su">
+        <img class="gate-logo" src="/groupchat-logo.png" alt="GROUPCHAT">
+        <h2>Whose alerts do you want?</h2>
+        <p class="su-sub">Pick the trader groups to follow. Nothing is sent until you start, and you can change it any time here.</p>
+        <div class="su-lbl">Trader groups</div>
+        <div class="su-list" id="suGroups"></div>
+        <div class="su-lbl">Also</div>
+        <div class="su-extra" id="suExtras"></div>
+        <div class="su-foot">
+            <div class="su-total" id="suTotal"></div>
+            <button class="su-go" id="suGo" type="button">Start alerts</button>
+            <div class="su-note">Averages over the last 7 days.</div>
+        </div>
+    </div>
+</div>
+
 <div id="appScreen" style="display:none;">
     <div class="topbar">
         <div class="brand">
@@ -1639,8 +1688,56 @@ async function init() {
 
     if (!res.ok) { await showLogin(); return; }
 
-    showApp(await res.json());
+    const me = await res.json();
+    if (me.configured === false || new URLSearchParams(location.search).has('setup')) { showSetup(me); return; }
+    showApp(me);
 }
+
+/* ---------- First setup ---------- */
+// How often alerts come, as a person reads it: per hour while that is a small number, per minute once it is not.
+function rateText(perHour) {
+    if (!(perHour > 0)) return 'rare';
+    if (perHour < 1) return 'under 1/h';
+    if (perHour < 60) return '~' + Math.round(perHour) + '/h';
+    const m = perHour / 60; return '~' + (m < 10 ? m.toFixed(1).replace(/\.0$/, '') : Math.round(m)) + '/min';
+}
+let setup = null;
+async function showSetup(me) {
+    document.getElementById('loginScreen').style.display = 'none';
+    document.getElementById('subscribeScreen').style.display = 'none';
+    document.getElementById('appScreen').style.display = 'none';
+    document.getElementById('setupScreen').style.display = 'block';
+    setup = await fetch(`${API}/api/manage/setup`).then(r => r.ok ? r.json() : null).catch(() => null);
+    if (!setup) { document.getElementById('setupScreen').style.display = 'none'; showApp(me); return; }
+    setup.me = me;
+    renderSetup();
+}
+function renderSetup() {
+    const opt = (o) => {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'su-opt' + (o.on ? ' on' : ''); b.setAttribute('aria-pressed', !!o.on);
+        b.innerHTML = '<span class="bx"></span><span><b></b>' + (o.desc ? '<small></small>' : '') + '</span>' + (o.desc ? '<span class="su-rate"></span>' : '');
+        b.querySelector('b').textContent = o.label;
+        if (o.desc) { b.querySelector('small').textContent = o.desc; b.querySelector('.su-rate').textContent = rateText(o.perHour); }
+        else { const r = document.createElement('span'); r.className = 'su-rate'; r.textContent = rateText(o.perHour); b.children[1].append(r); }
+        b.addEventListener('click', () => { o.on = !o.on; renderSetup(); });
+        return b;
+    };
+    document.getElementById('suGroups').replaceChildren(...setup.groups.map(opt));
+    document.getElementById('suExtras').replaceChildren(...setup.extras.map(opt));
+    const any = setup.groups.some((g) => g.on) || setup.extras.some((x) => x.on);
+    const total = [...setup.groups, ...setup.extras].filter((o) => o.on).reduce((t, o) => t + (o.perHour || 0), 0);
+    document.getElementById('suTotal').innerHTML = any ? 'About <b>' + rateText(total).replace('~', '') + '</b> alerts with this' : 'Pick at least one';
+    document.getElementById('suGo').disabled = !any;
+}
+document.getElementById('suGo').addEventListener('click', async () => {
+    const go = document.getElementById('suGo'); go.disabled = true; go.textContent = 'Starting…';
+    const r = await fetch(`${API}/api/manage/setup`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ groups: setup.groups.filter((g) => g.on).map((g) => g.id), extras: Object.fromEntries(setup.extras.map((x) => [x.id, !!x.on])) }) }).catch(() => null);
+    if (!r?.ok) { go.disabled = false; go.textContent = 'Start alerts'; showToast("Couldn't save. Try again."); return; }
+    history.replaceState(null, '', location.pathname);
+    document.getElementById('setupScreen').style.display = 'none';
+    showApp(await fetch(`${API}/api/manage/me`).then((x) => x.json()));
+});
 
 function showSubscribeGate() {
     document.getElementById('loginScreen').style.display = 'none';
