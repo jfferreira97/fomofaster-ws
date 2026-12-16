@@ -90,6 +90,19 @@ input:focus,select:focus{border-color:var(--accent-dim)}
 .tab.on{color:var(--tx)}
 .tab.on::after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:2px;border-radius:2px;background:var(--tx)}
 .tab.on .n{color:var(--mu)}
+.tab .ls{display:none}
+/* The tabs are one row while they fit; a narrower window (the pop-out, a phone) stacks them in a grid instead of scrolling
+   sideways: All down the left, the categories in two or three even columns beside it. Picked by measuring (fitTabs). */
+.tabs.g3,.tabs.g2{display:grid;gap:4px;padding:6px 8px;overflow:visible;align-items:stretch}
+.tabs.g3{grid-template-columns:auto repeat(3,minmax(0,1fr));grid-template-rows:repeat(2,auto)}
+.tabs.g2{grid-template-columns:auto repeat(2,minmax(0,1fr));grid-template-rows:repeat(3,auto)}
+.tabs.g3 .tab,.tabs.g2 .tab{justify-content:center;padding:8px 6px;border-radius:7px;font-size:12.5px;gap:5px;min-width:0;white-space:nowrap;box-shadow:inset 0 0 0 1px #1a1f2a}
+.tabs.g3 .tab .lf,.tabs.g3 .tab .ls,.tabs.g2 .tab .lf,.tabs.g2 .tab .ls{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.tabs.g3 .tab.all,.tabs.g2 .tab.all{grid-column:1;grid-row:1 / -1;padding:6px 12px}
+.tabs.g3 .tab.on,.tabs.g2 .tab.on{background:#1a2030;box-shadow:inset 0 0 0 1px #3a445a}
+.tabs.g3 .tab.on::after,.tabs.g2 .tab.on::after{display:none}
+.tabs.g3 .tab .lf,.tabs.g2 .tab .lf{display:none}
+.tabs.g3 .tab .ls,.tabs.g2 .tab .ls{display:inline}
 
 .banner{flex:none;font-size:12px;line-height:1.5;color:var(--mu);padding:8px 14px;background:var(--p);border-bottom:1px solid var(--line)}
 .banner a{color:var(--call);text-decoration:none;font-weight:700}
@@ -367,6 +380,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
 .twrep{padding:8px 16px 0;font-size:15px;color:#8B98A6}
 .twt{padding:8px 16px;font-size:16px;line-height:23px;white-space:pre-wrap;overflow-wrap:anywhere}
 .twt a,.twrep a,.twbio a,.twl{color:#6CC9FB!important}
+.xmhl{background:rgba(250,204,21,.34);color:inherit;border-radius:3px;padding:0 2px;box-shadow:0 0 0 1px rgba(250,204,21,.18)}
 .twmedia{display:grid;gap:2px;margin:4px 16px 8px;border:1px solid #425464;border-radius:12px;overflow:hidden}
 .twmedia.n2,.twmedia.n3,.twmedia.n4{grid-template-columns:1fr 1fr}
 .twmedia>span{position:relative;display:block;background:#0f1419}
@@ -559,6 +573,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
   const TAB_TIP = { call: 'pump.fun calls, with their reposts and replies, and FOMO theses' };
   const typeKey = (t) => Object.keys(TYPES).find((k) => TYPES[k][1].includes(t)) || 'other';
   const TABS = [['all', 'All'], ...Object.keys(TYPES).map((k) => [k, TYPES[k][0]])];
+  const TAB_SHORT = { xmajor: '𝕏 Major' };   // the label a stacked (narrow) tab bar uses instead
   const CALLISH = new Set(['Callout', 'Thesis', 'Repost', 'Reply']);
   const cls = (t) => t === 'Buy' ? 'buy' : t === 'Sell' ? 'sell' : t === 'Thesis' ? 'thesis' : (t === 'Reply' || t === 'Repost') ? 'reply' : t === 'CUSTOM_Trending' ? 'fire' : t === 'CUSTOM_Lock' ? 'lock' : 'call';
   const TAG = { Buy: 'buy', Sell: 'sell', Callout: 'call', Thesis: 'thesis', Reply: 'reply', Repost: 'repost', CUSTOM_Trending: 'trend', CUSTOM_Lock: 'lock' };
@@ -568,13 +583,17 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
     sound: store.get('sound', false), notif: store.get('notif', false), term: store.get('term', 'axiom'),
     offPlat: new Set(store.get('offPlat', [])), offChain: new Set(store.get('offChain', [])),
     minMc: store.get('minMc', 0), minUsd: store.get('minUsd', 0),
-    muted: readMutes(), chains: new Set(store.get('chains', [])), tier: 'demo', tab: 'all',
+    muted: readMutes(), chains: new Set(store.get('chains', [])), tier: 'demo', tab: 'feed',
+    // which categories the feed shows: null = all of them; else a set of TYPES keys (several can be on at once)
+    sel: (() => { const v = store.get('sel', null), ks = Array.isArray(v) ? v.filter((k) => TYPES[k]) : [];   // a saved key that is gone reads as All
+      return ks.length && ks.length < Object.keys(TYPES).length ? new Set(ks) : null; })(),
     fold: store.get('fold', false)   // calls / theses shown whole unless the reader folded them
   };
   const save = () => {
     store.set('sound', st.sound); store.set('notif', st.notif); store.set('term', st.term);
     store.set('offPlat', [...st.offPlat]); store.set('offChain', [...st.offChain]);
     store.set('minMc', st.minMc); store.set('minUsd', st.minUsd); store.set('muted', [...st.muted]); store.set('chains', [...st.chains]); store.set('fold', st.fold);
+    store.set('sel', st.sel ? [...st.sel] : null);
   };
 
   const money = (n) => n == null ? null : n >= 1e9 ? '$' + (n / 1e9).toFixed(2) + 'B' : n >= 1e6 ? '$' + (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? '$' + (n / 1e3).toFixed(n >= 1e5 ? 0 : 1) + 'K' : '$' + Math.round(n);
@@ -634,6 +653,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
     return true;
   }
   const inTab = (a, id) => id === 'all' || (TYPES[id] && TYPES[id][1].includes(a.type));
+  const inSel = (a) => !st.sel || st.sel.has(typeKey(a.type));   // the categories picked in the tabs
 
   // For calls the row shows only the caller's own words, not the "TICKER callout by x: ($y MC)" lead or the position line.
   function quote(a) {
@@ -1298,14 +1318,57 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
     return r;
   }
 
-  function renderTabs() {
-    const box = $('tabs'); box.replaceChildren();
-    for (const [id, label] of TABS) {
-      const n = id === 'xmajor' ? (st.xm?.alerts.length || 0) : all.filter((a) => pass(a) && inTab(a, id)).length;
-      const b = el('button', 'tab' + (id === st.tab ? ' on' : ''), label); b.append(el('span', 'n', String(n))); if (TAB_TIP[id]) b.title = TAB_TIP[id];
-      b.addEventListener('click', () => { st.tab = id; track('tab:' + id); renderTabs(); rerender(); }); box.append(b);
+  // All, or any mix of categories: from All a tap isolates one, then taps add or drop others; dropping the last one or
+  // picking every one is All again. X Major Interactions is its own view (different columns), so it stands alone.
+  function pickTab(id) {
+    const cats = Object.keys(TYPES), drop = st.tab !== 'xmajor' && !!st.sel?.has(id);
+    if (id === 'xmajor') st.tab = 'xmajor';
+    else if (id === 'all') { st.tab = 'feed'; st.sel = null; }
+    else if (st.tab === 'xmajor' || !st.sel) { st.tab = 'feed'; st.sel = new Set([id]); }
+    else {
+      drop ? st.sel.delete(id) : st.sel.add(id);
+      if (!st.sel.size || cats.every((k) => st.sel.has(k))) st.sel = null;
     }
+    track('tab:' + (drop ? '-' : '') + id); save(); renderTabs(); rerender();
   }
+  const tabOn = (id) => id === 'xmajor' ? st.tab === 'xmajor' : st.tab !== 'xmajor' && (id === 'all' ? !st.sel : !st.sel || st.sel.has(id));   // All lights every category
+  let tabSig = '';
+  function renderTabs() {
+    const box = $('tabs'), sig = TABS.map(([k]) => k).join();
+    if (sig !== tabSig) {   // build the buttons once (and when X Major arrives or goes); after that only counts and states change
+      tabSig = sig; box.replaceChildren();
+      for (const [id, label] of TABS) {
+        const b = el('button', 'tab' + (id === 'all' ? ' all' : '')); b.dataset.id = id; b.type = 'button';
+        b.append(el('span', 'lf', label), el('span', 'ls', TAB_SHORT[id] || label), el('span', 'n', '0'));
+        if (TAB_TIP[id]) b.title = TAB_TIP[id];
+        b.addEventListener('click', () => pickTab(id)); box.append(b);
+      }
+    }
+    const cnt = { all: 0 }; for (const a of all) if (pass(a)) { cnt.all++; const k = typeKey(a.type); cnt[k] = (cnt[k] || 0) + 1; }   // one pass, not one per tab
+    cnt.xmajor = st.xm?.alerts.length || 0;
+    let digits = 0;
+    for (const b of box.children) {
+      const id = b.dataset.id, on = tabOn(id), n = String(cnt[id] || 0);
+      const c = b.querySelector('.n'); if (c.textContent !== n) c.textContent = n; digits += n.length;
+      b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+    }
+    if (digits !== fitDigits || sig !== fitSig) { fitDigits = digits; fitTabs(); }   // a count gaining or losing a digit can change what fits
+  }
+  // one row if it fits, else three columns, else two (a count gaining a digit or the window resizing measures again)
+  let fitSig = '', fitDigits = 0;
+  function fitTabs() {
+    const box = $('tabs'); if (!box.clientWidth) return;   // hidden: measuring now would read every label as too wide
+    fitSig = TABS.map(([k]) => k).join();
+    // a centred button hides half its overflow from scrollWidth, so add up what its label needs instead
+    const need = (b) => { const cs = getComputedStyle(b), kids = [...b.children].filter((k) => k.offsetWidth);
+      return kids.reduce((w, k) => w + Math.max(k.scrollWidth, k.getBoundingClientRect().width), 0) + (parseFloat(cs.columnGap) || 0) * (kids.length - 1) + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight); };
+    const over = () => box.scrollWidth > box.clientWidth + 1 || [...box.children].some((b) => need(b) > b.clientWidth + 1.5);
+    for (const m of ['', 'g3', 'g2']) { box.classList.remove('g3', 'g2'); if (m) box.classList.add(m); if (!over()) return; }
+  }
+  let fitRaf = 0, fitW = 0;
+  new ResizeObserver(() => { const w = document.body.clientWidth; if (w === fitW) return; fitW = w; cancelAnimationFrame(fitRaf); fitRaf = requestAnimationFrame(fitTabs); }).observe(document.body);
+  document.fonts?.ready.then(() => fitTabs());
+  document.fonts?.addEventListener?.('loadingdone', () => fitTabs());
   const rows = () => list.querySelectorAll('.r');
   function toggleEmpty() {
     if (st.tab === 'xmajor') return;
@@ -1331,7 +1394,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
     list.replaceChildren();
     // newest on top, at most MAX rows (the history in `all` grows all day; a tab click must not rebuild all of it)
     for (let i = all.length - 1, k = 0; i >= 0 && k < MAX; i--) {
-      const a = all[i]; if (!pass(a) || !inTab(a, st.tab)) continue;
+      const a = all[i]; if (!pass(a) || !inSel(a)) continue;
       let n = nodes.get(a.id); if (!n) { n = build(a, false); nodes.set(a.id, n); }
       list.append(n); k++;
     }
@@ -1343,10 +1406,10 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
     if (seen.has(a.id)) return; seen.add(a.id);
     if (a.chain && !st.chains.has(a.chain)) { st.chains.add(a.chain); renderChips(); save(); }
     all.push(a);
-    const ok = pass(a), n = build(a, live && ok && inTab(a, st.tab));
+    const ok = pass(a), n = build(a, live && ok && inSel(a));
     nodes.set(a.id, n);
     renderTabs();
-    if (!ok || !inTab(a, st.tab)) return;
+    if (!ok || !inSel(a)) return;
     list.querySelector('.empty')?.remove();
     const before = list.scrollHeight, shifted = list.scrollTop > 4;
     list.prepend(n);
@@ -1441,6 +1504,34 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
       <a class="twbtn" href="${xsafe(p.url)}" ${XOUT}>See profile on X</a></div>`;
   }
 
+  // Yellow highlighter on what tied the post to the coin: the CA, the target (@handle or site), $SYMBOL, the coin's name. Text nodes only, so links stay intact.
+  function xmHi(root, x) {
+    const re = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), parts = [];
+    if (x.address && String(x.address).length >= 8) parts.push(re(x.address));
+    const tg = String(x.target || '').trim();
+    if (/^@\w+$/.test(tg)) parts.push('(?<![\\w@])' + re(tg) + '(?!\\w)');
+    else if (tg) parts.push('(?:https?:\\/\\/)?(?:www\\.)?' + re(tg.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '')));
+    if (x.symbol) parts.push('(?<![\\w$])\\$' + re(x.symbol) + '(?!\\w)');
+    if (x.name && String(x.name).trim().length >= 3) parts.push('(?<!\\w)' + re(String(x.name).trim()) + '(?!\\w)');
+    if (!parts.length) return;
+    const rx = new RegExp(parts.join('|'), 'gi');
+    for (const box of root.querySelectorAll('.twt')) {
+      const w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT), nodes = [];
+      for (let n; (n = w.nextNode());) nodes.push(n);
+      for (const n of nodes) {
+        const t = n.nodeValue; rx.lastIndex = 0; if (!rx.test(t)) continue; rx.lastIndex = 0;
+        const f = document.createDocumentFragment(); let i = 0, m;
+        while ((m = rx.exec(t))) {
+          if (!m[0]) { rx.lastIndex++; continue; }
+          if (m.index > i) f.append(t.slice(i, m.index));
+          const k = document.createElement('mark'); k.className = 'xmhl'; k.textContent = m[0]; f.append(k); i = m.index + m[0].length;
+        }
+        if (i < t.length) f.append(t.slice(i));
+        n.replaceWith(f);
+      }
+    }
+  }
+
   // What the icon means, in words (hover or long-press): what the big account did and to what.
   function xmWhat(a) {
     const who = '@' + a.who, sym = '$' + (a.symbol || '?'), tg = a.target ? a.target : null;
@@ -1527,7 +1618,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
       for (const l of chk) ul.append(el('li', null, l));
       dt.append(sm, ul); tb.append(dt);
     }
-    if (card) { const c = el('div', 'xmcard'); c.innerHTML = card.profile ? xProfile(card) : xTweet(card); tb.append(c); }
+    if (card) { const c = el('div', 'xmcard'); c.innerHTML = card.profile ? xProfile(card) : xTweet(card); if (!card.profile) xmHi(c, x); tb.append(c); }
     else if (x.text) { const q = el('div', 'full'); q.textContent = x.text; tb.append(q); }
     const acts = el('div', 'xmacts');
     acts.append(xmMuteMenu(x));
@@ -1612,10 +1703,10 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
   async function xmLoad(force) {
     try {
       const r = await fetch('/api/manage/xmajor', { credentials: 'same-origin' });
-      if (!r.ok) { if (st.xm) { st.xm = null; if (st.tab === 'xmajor') st.tab = 'all'; const i = TABS.findIndex(([k]) => k === 'xmajor'); if (i >= 0) TABS.splice(i, 1); renderTabs(); rerender(); } return; }
+      if (!r.ok) { if (st.xm) { st.xm = null; if (st.tab === 'xmajor') st.tab = 'feed'; const i = TABS.findIndex(([k]) => k === 'xmajor'); if (i >= 0) TABS.splice(i, 1); renderTabs(); rerender(); } return; }
       const d = await r.json(), sig = JSON.stringify([d.hidden, d.mutes, d.alerts.map((a) => [a.id, a.peakMc])]);
       const first = !st.xm; st.xm = d;
-      if (first) { TABS.push(['xmajor', 'X Major Interaction']); TAB_TIP.xmajor = 'Big X accounts reposting, replying to, quoting or following a coin that already trades (last 7 days)'; }
+      if (first) { TABS.push(['xmajor', '𝕏 Major Interactions']); TAB_TIP.xmajor = 'Big X accounts reposting, replying to, quoting or following a coin that already trades (last 7 days)'; }
       renderTabs();
       if (st.tab === 'xmajor' && (force || sig !== st.xmSig)) xmRender();
       st.xmSig = sig;
