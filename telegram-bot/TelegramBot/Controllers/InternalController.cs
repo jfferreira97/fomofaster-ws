@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TelegramBot.Data;
 using TelegramBot.Models;
+using TelegramBot.Services;
 
 namespace TelegramBot.Controllers;
 
@@ -14,8 +15,9 @@ namespace TelegramBot.Controllers;
 public class InternalController : ControllerBase
 {
     private readonly AppDbContext _db;
+    private readonly ITelegramService _telegram;
 
-    public InternalController(AppDbContext db) => _db = db;
+    public InternalController(AppDbContext db, ITelegramService telegram) { _db = db; _telegram = telegram; }
 
     private bool Local()
     {
@@ -82,7 +84,7 @@ public class InternalController : ControllerBase
         if (string.IsNullOrWhiteSpace(a.Key) || a.Key.Length > 32 || string.IsNullOrWhiteSpace(a.Who) || string.IsNullOrWhiteSpace(a.Address)) return BadRequest();
         if (await _db.XMajorAlerts.AnyAsync(x => x.Key == a.Key)) return Ok(new { ok = true, dup = true });
         string? Cut(string? v, int n) => v is null ? null : v.Length <= n ? v : v[..n];
-        _db.XMajorAlerts.Add(new XMajorAlert
+        var stored = new XMajorAlert
         {
             Key = a.Key, At = DateTime.SpecifyKind(a.At.ToUniversalTime(), DateTimeKind.Utc), Who = Cut(a.Who.ToLowerInvariant().TrimStart('@'), 20)!, WhoFollowers = a.WhoFollowers,
             Why = Cut(a.Why, 120), How = Cut(a.How, 30)!, Type = Cut(a.Type, 12), Act = Cut(a.Act, 30), Verb = Cut(a.Verb, 60), Target = Cut(a.Target, 120),
@@ -90,8 +92,10 @@ public class InternalController : ControllerBase
             Link = Cut(a.Link, 400), Checks = a.Checks is { Length: > 0 } ? Cut(string.Join("\n", a.Checks.Where(l => !string.IsNullOrWhiteSpace(l))), 2000) : null, Text = Cut(a.Text, 1000), TweetId = Cut(a.TweetId, 30), SubHandle = Cut(a.SubHandle, 20), SubId = Cut(a.SubId, 30),
             Confluence = a.Confluence is { Length: > 0 } ? Cut(string.Join(",", a.Confluence), 200) : null,
             CardJson = a.Card is { ValueKind: System.Text.Json.JsonValueKind.Object } c ? Cut(c.GetRawText(), 20000) : null,
-        });
+        };
+        _db.XMajorAlerts.Add(stored);
         await _db.SaveChangesAsync();
+        _ = Task.Run(() => _telegram.SendXMajorAlertAsync(stored));   // to the users on Telegram, in the background: the sidecar gets its answer now
         return Ok(new { ok = true });
     }
 

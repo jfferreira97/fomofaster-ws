@@ -36,7 +36,9 @@ public class XMajorController : ControllerBase
         var u = await _db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.ChatId == chatId.Value);
         if (u is null) return (null, false);
         var admin = u.Id == _telegram.OwnerUserId;
-        var flagged = admin || (u.Features ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Contains(Feature, StringComparer.OrdinalIgnoreCase);
+        // open to every signed-in user since 2026-12-16 (owner); XMajor:Public=false in appsettings puts it back behind the flag
+        var open = !string.Equals(_config["XMajor:Public"], "false", StringComparison.OrdinalIgnoreCase);
+        var flagged = admin || open || (u.Features ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Contains(Feature, StringComparer.OrdinalIgnoreCase);
         return flagged ? (u, admin) : (null, false);
     }
 
@@ -56,16 +58,11 @@ public class XMajorController : ControllerBase
             .Where(a => a.At >= since && a.DeletedAt == null && !hidden.Contains(a.Who)
                 && (a.Address == null || !tokens.Contains(a.Address)) && !pairs.Contains(a.Who + "|" + (a.Address ?? "")))
             .OrderByDescending(a => a.At).Take(300).ToListAsync();
-        var mine = all.Where(d => d.UserId == user.Id).OrderByDescending(d => d.At).ToList();
-        var addrs = mine.Where(d => d.Address != "").Select(d => d.Address).Distinct().ToList();
-        var syms = addrs.Count == 0 ? new Dictionary<string, string?>() : (await _db.XMajorAlerts.AsNoTracking().Where(a => a.Address != null && addrs.Contains(a.Address))
-            .OrderByDescending(a => a.At).Select(a => new { a.Address, a.Symbol }).ToListAsync())
-            .GroupBy(a => a.Address!).ToDictionary(g => g.Key, g => g.Select(a => a.Symbol).FirstOrDefault(s => !string.IsNullOrEmpty(s)));
         return Ok(new
         {
             admin,
             hidden,
-            mutes = mine.Select(d => new { kind = d.Kind, handle = d.Handle, address = d.Address, symbol = syms.TryGetValue(d.Address, out var sy) ? sy : null }),
+            mutes = await MyMutesAsync(user.Id),
             alerts = rows.Select(a => new
             {
                 a.Id, At = Utc(a.At), a.Who, a.WhoFollowers, a.Why, a.How, a.Type, a.Act, a.Verb, a.Target, a.Chain, a.Address, a.Symbol, a.Name, a.Mc, a.Liq,
@@ -73,6 +70,26 @@ public class XMajorController : ControllerBase
                 links = Links(a.Chain, a.Address),
             }),
         });
+    }
+
+    // This user's own mutes (newest first), each coin with the symbol its alerts carried.
+    private async Task<object> MyMutesAsync(int userId)
+    {
+        var mine = await _db.XMajorDismissals.AsNoTracking().Where(d => d.UserId == userId).OrderByDescending(d => d.At).ToListAsync();
+        var addrs = mine.Where(d => d.Address != "").Select(d => d.Address).Distinct().ToList();
+        var syms = addrs.Count == 0 ? new Dictionary<string, string?>() : (await _db.XMajorAlerts.AsNoTracking().Where(a => a.Address != null && addrs.Contains(a.Address))
+            .OrderByDescending(a => a.At).Select(a => new { a.Address, a.Symbol }).ToListAsync())
+            .GroupBy(a => a.Address!).ToDictionary(g => g.Key, g => g.Select(a => a.Symbol).FirstOrDefault(s => !string.IsNullOrEmpty(s)));
+        return mine.Select(d => new { kind = d.Kind, handle = d.Handle, address = d.Address, symbol = syms.TryGetValue(d.Address, out var sy) ? sy : null }).ToList();
+    }
+
+    // GET api/manage/xmajor/mutes: just the signed-in user's mutes, for the Manage page.
+    [HttpGet("mutes")]
+    public async Task<IActionResult> Mutes()
+    {
+        var (user, _) = await ViewerAsync();
+        if (user is null) return NotFound();
+        return Ok(new { mutes = await MyMutesAsync(user.Id) });
     }
 
     // The same chart links the feed rows carry, so the reader's "open coins in" choice works on this tab too.

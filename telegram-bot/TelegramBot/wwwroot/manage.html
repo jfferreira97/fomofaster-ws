@@ -1253,6 +1253,21 @@
 .sg-result .sg-rs { display: block; color: var(--text-dim); font-size: 12px; margin-top: 2px; }
 @keyframes sgIn { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .sg-result { animation: none; } }
+    /* X Major mutes: one compact row each, the list scrolls instead of growing the page */
+    #xmMutesRow { contain: inline-size; }   /* long names must not widen the page */
+    .xm-mhead { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+    .xm-count { color: var(--text-dim); font-weight: 600; }
+    .xm-find { flex: 1; min-width: 0; max-width: 220px; margin-left: auto; padding: 6px 10px; font-size: 12px; }
+    .xm-list { margin-top: 8px; max-height: 236px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; border: 1px solid var(--border); border-radius: 10px; }
+    .xm-row { display: flex; align-items: center; gap: 8px; padding: 7px 6px 7px 10px; border-top: 1px solid var(--border); min-height: 38px; }
+    .xm-row:first-child { border-top: none; }
+    .xm-kind { flex: none; font-family: 'IBM Plex Mono', monospace; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+        color: var(--text-dim); border: 1px solid var(--border); border-radius: 5px; padding: 2px 6px; min-width: 82px; white-space: nowrap; text-align: center; }
+    .xm-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+    .xm-x { flex: none; background: transparent; border: none; color: var(--text-dim); font-size: 13px; padding: 4px 9px; border-radius: 6px; cursor: pointer; font-family: inherit; }
+    .xm-x:hover { color: var(--text); background: var(--surface-2); }
+    .xm-x:disabled { opacity: .4; }
+    .xm-none { padding: 10px; color: var(--text-dim); font-size: 12.5px; }
 </style>
 </head>
 <body>
@@ -1406,6 +1421,20 @@
                                 <div class="field-hint">Empty = any age</div>
                             </div>
                             <input type="number" id="lockMaxAge" min="0" step="1" placeholder="any" inputmode="decimal" style="width:110px">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-head">
+                        <div class="panel-title">𝕏 Major Interactions</div>
+                    </div>
+                    <div class="panel-body general" style="margin-top:0;border-top:none">
+                        <div class="chip-grid" id="xmGrid"></div>
+                        <div id="xmMutesRow" style="display:none">
+                            <div class="xm-mhead"><span class="field-label">Muted <span id="xmCount" class="xm-count"></span></span>
+                                <input type="text" class="search-input xm-find" id="xmFind" placeholder="search..." style="display:none"></div>
+                            <div class="xm-list" id="xmMuted"></div>
                         </div>
                     </div>
                 </div>
@@ -1678,6 +1707,7 @@ function showApp(me) {
     document.getElementById('repeatWindowInput').value = currentSettings.repeatWindowMinutes;
     showMinAge();
     renderSettings();
+    loadXMajorMutes();
 
     loadTraders();
     loadChains();
@@ -2201,7 +2231,11 @@ function renderSettings() {
         `<button class="chip full ${locksOn ? 'on' : ''}" data-field="notifyLocks" aria-pressed="${locksOn}">🔒 Lock Alerts: ${onOff(locksOn)}</button>`;
     document.querySelectorAll('#lockGrid ~ .field-row input').forEach(i => { i.disabled = !locksOn; });
 
-    document.querySelectorAll('#settingsGrid .chip, #generalGrid .chip, #lockGrid .chip')
+    const xmOn = currentSettings.notifyXMajor !== false;
+    document.getElementById('xmGrid').innerHTML =
+        `<button class="chip full ${xmOn ? 'on' : ''}" data-field="notifyXMajor" aria-pressed="${xmOn}">𝕏 Major Interactions: ${onOff(xmOn)}</button>`;
+
+    document.querySelectorAll('#settingsGrid .chip, #generalGrid .chip, #lockGrid .chip, #xmGrid .chip')
         .forEach(btn => btn.addEventListener('click', onSettingToggle));
 }
 
@@ -2251,16 +2285,17 @@ function saveSettings() {
     return settingsSaving;
 }
 
+const DEFAULT_ON = ['notifyLocks', 'notifyXMajor'];   // a page cached from before the switch existed has no value: that reads as on
 const SETTING_NAMES = {
     autoFollowFomoTraders: 'FOMO auto-follow', notifyFomoBuySell: 'FOMO transaction alerts', notifyFomoThesis: 'FOMO thesis alerts',
     autoFollowPumpTraders: 'Pump.fun auto-follow', notifyPumpBuySell: 'Pump.fun transaction alerts', notifyPumpCallouts: 'Pump.fun callout alerts',
-    notifyTrending: 'Trending alerts', notifyLocks: 'Lock alerts',
+    notifyTrending: 'Trending alerts', notifyLocks: 'Lock alerts', notifyXMajor: 'X Major Interactions',
 };
 async function onSettingToggle(e) {
     const field = e.currentTarget.dataset.field;
-    currentSettings[field] = field === 'notifyLocks' ? currentSettings[field] === false : !currentSettings[field];
+    currentSettings[field] = DEFAULT_ON.includes(field) ? currentSettings[field] === false : !currentSettings[field];
     renderSettings();
-    const isOnNow = v => field === 'notifyLocks' ? v !== false : !!v;
+    const isOnNow = v => DEFAULT_ON.includes(field) ? v !== false : !!v;
     const clicked = isOnNow(currentSettings[field]);
     const ok = await saveSettings();
     if (!ok) {
@@ -2283,6 +2318,52 @@ function noteSetting(field, on) {
     const parts = [...settingNote].map(([f, v]) => `${SETTING_NAMES[f] || 'Setting'} ${v ? 'on' : 'off'}`);
     showToast(parts.length <= 2 ? parts.join(', ') : `${parts.length} settings saved`, 2200, { key: 'settings', kind: 'ok' });
 }
+
+/* ---------- X Major Interaction mutes (the same rows the feed's X Major tab mutes with) ---------- */
+async function loadXMajorMutes() {
+    const res = await fetch(`${API}/api/manage/xmajor/mutes`).catch(() => null);
+    renderXMajorMutes(res?.ok ? (await res.json()).mutes || [] : []);
+}
+let xmMutes = [];
+function xmLabel(mu) {
+    const sy = mu.symbol ? '$' + mu.symbol : (mu.address ? mu.address.slice(0, 4) + '…' + mu.address.slice(-4) : '');
+    return mu.kind === 'token' ? sy : mu.kind === 'pair' ? sy + ' from @' + mu.handle : '@' + mu.handle;
+}
+function renderXMajorMutes(mutes) {
+    xmMutes = mutes;
+    document.getElementById('xmMutesRow').style.display = mutes.length ? '' : 'none';
+    document.getElementById('xmCount').textContent = mutes.length > 1 ? '(' + mutes.length + ')' : '';
+    const find = document.getElementById('xmFind');
+    find.style.display = mutes.length > 6 ? '' : 'none';
+    if (mutes.length <= 6) find.value = '';
+    drawXMajorMutes();
+}
+function drawXMajorMutes() {
+    const box = document.getElementById('xmMuted');
+    const q = document.getElementById('xmFind').value.trim().toLowerCase().replace(/^[@$]/, '');
+    const KIND = { account: 'Account', token: 'Token', pair: 'Token·Acc' };
+    box.replaceChildren();
+    const shown = xmMutes.filter(mu => !q || [mu.handle, mu.symbol, mu.address].some(v => (v || '').toLowerCase().includes(q)));
+    for (const mu of shown) {
+        const label = xmLabel(mu);
+        const row = document.createElement('div'); row.className = 'xm-row';
+        const k = document.createElement('span'); k.className = 'xm-kind'; k.textContent = KIND[mu.kind] || mu.kind;
+        const nm = document.createElement('span'); nm.className = 'xm-name'; nm.textContent = label; nm.title = label;
+        const b = document.createElement('button'); b.className = 'xm-x'; b.textContent = '✕'; b.title = 'Unmute'; b.setAttribute('aria-label', 'Unmute ' + label);
+        b.addEventListener('click', async () => {
+            b.disabled = true;
+            const r = await fetch(`${API}/api/manage/xmajor/unmute`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ kind: mu.kind, handle: mu.handle || undefined, address: mu.address || undefined })
+            }).catch(() => null);
+            if (r?.ok) { showToast('Unmuted ' + label, 1800, { kind: 'ok' }); loadXMajorMutes(); }
+            else { b.disabled = false; showToast("Couldn't unmute. Try again."); }
+        });
+        row.append(k, nm, b); box.append(row);
+    }
+    if (!shown.length) { const e = document.createElement('div'); e.className = 'xm-none'; e.textContent = 'No match'; box.append(e); }
+}
+document.getElementById('xmFind').addEventListener('input', drawXMajorMutes);
 
 /* ---------- Lock alerts' limits ---------- */
 let lockSettings = {};

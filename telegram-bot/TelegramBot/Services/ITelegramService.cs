@@ -10,6 +10,9 @@ public interface ITelegramService
     bool IsConfigured();
     Task<bool> SendPlainMessageAsync(long chatId, string message);
 
+    // An X Major Interaction alert to every user who gets them (preference on, not muted), through the same priority queue. Not for the owner.
+    Task SendXMajorAlertAsync(XMajorAlert alert);
+
     // Bot's @username (no leading @), needed client-side for the Telegram Login Widget's
     // "Open @bot" deep link on the manage page's sign-in screen. Cached after first lookup.
     Task<string?> GetBotUsernameAsync();
