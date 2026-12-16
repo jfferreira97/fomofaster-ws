@@ -302,6 +302,14 @@ async function toBackend(route, body) {
     if (!r.ok) log('backend', route, r.status);
   } catch (e) { log('backend', route, e.message); }
 }
+// a coin the admin removed for everyone (feed's "Remove for everyone") is dropped whole: no admin copy, no users' send, not stored.
+// If the backend can't answer, the alert goes ahead (the backend still keeps it from the users).
+async function removedForEveryone(address) {
+  try {
+    const r = await fetch(BACKEND + '/api/internal/xmajor/removed?address=' + encodeURIComponent(address), { signal: AbortSignal.timeout(3000) });
+    return r.ok && (await r.json()).removed === true;
+  } catch { return false; }
+}
 async function publishAlert(s) {
   s.id = s.id || Date.now().toString(36);
   // the post; a repost's own id is often not served to a guest, so then the original (subId), then the account it touched
@@ -438,6 +446,7 @@ async function emit(src, cands) {
     try { p = (await R.dexTokens(c.chain, [c.address]))[R.norm(c.address)]; health.dexOk++; } catch { health.dexFail++; }
     const dexMs = Date.now() - td0;
     if (!p) continue;
+    if (await removedForEveryone(c.address)) { log('skip removed-for-everyone', c.how, '@' + src.handle, '$' + p.baseToken.symbol); continue; }
     const s = snap(p);
     if (!gate(c.how, s)) { log('skip', c.how, '@' + src.handle, c.symbol, 'liq', s.liq, 'age', s.ageMin); continue; }
     const to0 = Date.now();

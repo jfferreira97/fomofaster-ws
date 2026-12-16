@@ -149,6 +149,16 @@ public class InternalController : ControllerBase
         return Ok(new { ok = true });
     }
 
+    // GET api/internal/xmajor/removed?address=: whether the admin removed this coin for everyone. The sidecar asks before an alert
+    // and drops it whole, the admin copy included (it used to reach the admin bot anyway: REROLL, 2026-12-16).
+    [HttpGet("xmajor/removed")]
+    public async Task<IActionResult> XMajorRemoved([FromQuery] string? address)
+    {
+        if (!Local()) return NotFound();
+        var a = XMajorTelegram.NormalizeAddress((address ?? "").Trim());
+        return Ok(new { removed = a.Length > 0 && await _db.XMajorDismissals.AnyAsync(d => d.UserId == 0 && d.Kind == "token" && d.Address == a) });
+    }
+
     // GET api/internal/xmajor/wins?sinceMinutes=1440&minX=3: alerts whose coin went at least minX times its market cap at the
     // alert. minX=0 lists every alert of the window, peak or not, for a reader that follows them itself.
     // Accounts the admin removed are left out.

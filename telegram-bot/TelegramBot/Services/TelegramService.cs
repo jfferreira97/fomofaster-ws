@@ -630,11 +630,10 @@ public class TelegramService : ITelegramService
             using var scope = _serviceProvider.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var who = alert.Who;
-            var mutes = await db.XMajorDismissals.AsNoTracking()
-                .Where(d => (d.Kind == "token" && d.Address == address) || (d.Kind == "account" && d.Handle == who) || (d.Kind == "pair" && d.Handle == who && d.Address == address))
-                .Select(d => new { d.UserId, d.Kind }).ToListAsync();
-            if (mutes.Any(m => m.UserId == 0 && m.Kind == "token")) return;   // removed for everyone
-            var muted = mutes.Where(m => m.UserId != 0).Select(m => m.UserId).ToHashSet();
+            // each user's own mutes; a coin removed for everyone never gets here (the sidecar asks api/internal/xmajor/removed first)
+            var muted = (await db.XMajorDismissals.AsNoTracking()
+                .Where(d => d.UserId != 0 && ((d.Kind == "token" && d.Address == address) || (d.Kind == "account" && d.Handle == who) || (d.Kind == "pair" && d.Handle == who && d.Address == address)))
+                .Select(d => d.UserId).ToListAsync()).ToHashSet();
             users = users.Where(u => !muted.Contains(u.Id)).ToList();
             if (users.Count == 0) return;
 
