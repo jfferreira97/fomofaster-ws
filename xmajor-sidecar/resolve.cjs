@@ -219,7 +219,8 @@ async function byDomainLive(u, live = true) {
 }
 
 // post = { handle, type: TWEET|REPLY|QUOTE|RETWEET, text, urls:[string], mentions:[handle], subHandle, subText, subUrls:[string] }
-async function resolvePost(post, { live = true } = {}) {
+async function resolvePost(post, { live = true, tm = null } = {}) {
+  const tt = async (k, pr) => { const t0 = Date.now(); try { return await pr; } finally { if (tm) tm[k] = (tm[k] || 0) + Date.now() - t0; } };
   const who = String(post.handle).toLowerCase();
   const out = [];
   const add = (how, target, list) => { for (const c of list) out.push({ how, target, ...c }); };
@@ -229,10 +230,10 @@ async function resolvePost(post, { live = true } = {}) {
   if (post.subHandle && post.subHandle.toLowerCase() !== who) targets.set(post.subHandle.toLowerCase(), how);
   for (const m of post.mentions || []) if (m.toLowerCase() !== who && !targets.has(m.toLowerCase())) targets.set(m.toLowerCase(), 'mention');
   for (const u of urls) { const m = /(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/?$/i.exec(u); if (m && !targets.has(m[1].toLowerCase())) targets.set(m[1].toLowerCase(), 'link'); }
-  for (const [h, kind] of targets) add(kind, '@' + h, await byHandle(h, live));
-  add('ca-in-post', null, (await casIn([post.text, ...urls].join(' '))).map(t => ({ ...t, src: 'post-ca' })));
-  if (post.subText || post.subUrls?.length) add(how + '-ca', post.subHandle ? '@' + post.subHandle : null, (await casIn([post.subText, ...(post.subUrls || [])].join(' '))).map(t => ({ ...t, src: 'sub-ca' })));
-  for (const u of [...urls, ...(post.subUrls || [])]) add('website', hostOf(u), (await byDomainLive(u, live)).map(t => ({ ...t, src: t.src === 'search-site' ? 'search-site' : 'post-site', site: hostOf(u) })));
+  for (const [h, kind] of targets) add(kind, '@' + h, await tt('byHandle', byHandle(h, live)));
+  add('ca-in-post', null, (await tt('casIn', casIn([post.text, ...urls].join(' ')))).map(t => ({ ...t, src: 'post-ca' })));
+  if (post.subText || post.subUrls?.length) add(how + '-ca', post.subHandle ? '@' + post.subHandle : null, (await tt('casIn', casIn([post.subText, ...(post.subUrls || [])].join(' ')))).map(t => ({ ...t, src: 'sub-ca' })));
+  for (const u of [...urls, ...(post.subUrls || [])]) add('website', hostOf(u), (await tt('byDomainLive', byDomainLive(u, live))).map(t => ({ ...t, src: t.src === 'search-site' ? 'search-site' : 'post-site', site: hostOf(u) })));
   // one entry per token, strongest reason first
   const seen = new Set();
   return out.filter(c => { const k = c.chain + ':' + norm(c.address); if (seen.has(k)) return false; seen.add(k); return true; });

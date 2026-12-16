@@ -305,9 +305,12 @@ async function toBackend(route, body) {
 async function publishAlert(s) {
   s.id = s.id || Date.now().toString(36);
   // the post; a repost's own id is often not served to a guest, so then the original (subId), then the account it touched
+  const tc0 = Date.now();
   let card = s.tweetId ? await X.tweetCard(s.tweetId) : null;
   if (!card && s.subId) card = await X.tweetCard(s.subId);
   if (!card && s.target && String(s.target).startsWith('@')) card = await X.profileCard(s.target);
+  if (s.timing) s.timing.card = Date.now() - tc0;
+  const tb0 = Date.now();
   await toBackend('alert', {
     key: s.id, at: new Date(s.at).toISOString(), who: s.who, whoFollowers: s.followers ?? null, why: s.vip ? String(s.vip).replace(/\s*Axiom\b/g, '') : null, how: s.how, type: s.type || null, act: ACT(s),
     verb: verbOf(s), target: s.target || null, chain: s.chain, address: s.address, symbol: s.symbol, name: s.name || null, mc: s.start.mc, liq: s.start.liq,
@@ -315,6 +318,17 @@ async function publishAlert(s) {
     checks: (s.evidence || []).slice(1),
     tweetId: s.tweetId || null, subHandle: s.subHandle || null, subId: s.subId || null, confluence: s.confluence || null, card,
   });
+  if (s.timing) s.timing.backend = Date.now() - tb0;
+}
+
+// one TIMING line + one data/timings.jsonl line per alert, after publishAlert has finished
+function logTiming(s, arrivedMs) {
+  try {
+    const t = s.timing || {}; t.total = Date.now() - (arrivedMs || s.at);
+    const f = (v) => (v == null ? '-' : v + 'ms');
+    log('TIMING', '@' + s.who, '$' + s.symbol, 'x=' + f(t.x), 'resolve=' + f(t.resolve), 'dex=' + f(t.dex), 'owns=' + f(t.owns), 'evidence=' + f(t.evidence), 'worthy=' + f(t.worthy), 'tg=' + f(t.tg), 'card=' + f(t.card), 'backend=' + f(t.backend), 'total=' + f(t.total));
+    append('timings.jsonl', { at: new Date().toISOString(), who: s.who, symbol: s.symbol, how: s.how, timing: t });
+  } catch {}
 }
 
 async function notifyOwner(s) {
@@ -420,20 +434,28 @@ async function emit(src, cands) {
     const key = src.handle + '|' + R.norm(c.address);
     if (signals.has(key)) continue;
     let p = null;
+    const td0 = Date.now();
     try { p = (await R.dexTokens(c.chain, [c.address]))[R.norm(c.address)]; health.dexOk++; } catch { health.dexFail++; }
+    const dexMs = Date.now() - td0;
     if (!p) continue;
     const s = snap(p);
     if (!gate(c.how, s)) { log('skip', c.how, '@' + src.handle, c.symbol, 'liq', s.liq, 'age', s.ageMin); continue; }
+    const to0 = Date.now();
     const why = /ca/.test(c.how) ? 'CA written in the post' : await owns(c, p);
+    const ownsMs = Date.now() - to0;
     if (!why) { log('skip not-owned', c.how, '@' + src.handle, c.target, '$' + p.baseToken.symbol); continue; }
+    const te0 = Date.now();
     const sig = { at: Date.now(), who: src.handle, how: c.how, target: c.target, tweetId: src.tweetId || null, type: src.type || null, subId: src.subId || null, subHandle: src.subHandle || null, text: (src.text || '').slice(0, 280), latMs: src.latMs ?? null,
       chain: c.chain, address: R.norm(c.address), symbol: p.baseToken.symbol, name: p.baseToken.name, why, evidence: await evidence(c, p, src).catch(() => []), start: s, checks: [] };
+    const evidenceMs = Date.now() - te0;
     signals.set(key, sig);
+    const tw0 = Date.now();
     sig.alert = await alertWorthy(sig);
+    const worthyMs = Date.now() - tw0;
     if (sig.alert && alerted.has(String(sig.symbol).toLowerCase())) { sig.alert = false; sig.affiliated = 'same project on another chain, already alerted'; }
     if (sig.alert) alerted.add(String(sig.symbol).toLowerCase());
     append('signals.jsonl', sig);
-    if (sig.alert) { sig.pipeMs = Date.now() - (src.arrivedMs || sig.at); log('ALERT', sig.how, '@' + sig.who, sig.target || '', '$' + sig.symbol, 'pipeline', sig.pipeMs + 'ms'); notifyOwner(sig).catch(e => log('tg err', e.message)).then(() => publishAlert(sig)).catch(e => log('backend err', e.message)); }
+    if (sig.alert) { sig.timing = { x: src.latMs ?? null, resolve: src.resolveMs ?? null, resolveParts: src.resolveParts || null, dex: dexMs, owns: ownsMs, evidence: evidenceMs, worthy: worthyMs }; sig.pipeMs = Date.now() - (src.arrivedMs || sig.at); log('ALERT', sig.how, '@' + sig.who, sig.target || '', '$' + sig.symbol, 'pipeline', sig.pipeMs + 'ms'); const tg0 = Date.now(); /* admin copy and the users' send run side by side: the admin message never holds the users up */ Promise.all([notifyOwner(sig).catch(e => log('tg err', e.message)).then(() => { sig.timing.tg = Date.now() - tg0; }), publishAlert(sig).catch(e => log('backend err', e.message))]).then(() => logTiming(sig, src.arrivedMs)); }
     log('SIGNAL', c.how, '@' + src.handle, '->', c.target || '', '$' + sig.symbol, c.chain, 'mc', s.mc, 'liq', s.liq, 'age', s.ageMin + 'm', (src.latMs ?? '') + 'ms');
   }
 }
@@ -456,7 +478,9 @@ async function onAxiomFrame(raw) {
     t.latMs = t.arrivedMs - t.ms;
     append('tweets.jsonl', t); health.tweets++;
     if (SCANNERS.has(who)) return;
-    await emit({ handle: who, arrivedMs: arrived, tweetId: t.id, type: t.type, subId: t.subId, subHandle: t.subHandle, text: t.text, latMs: t.latMs }, await R.resolvePost(t, { live: relevant(who) }));
+    const tm = {}, tr0 = Date.now();
+    const cands = await R.resolvePost(t, { live: relevant(who), tm });
+    await emit({ handle: who, arrivedMs: arrived, tweetId: t.id, type: t.type, subId: t.subId, subHandle: t.subHandle, text: t.text, latMs: t.latMs, resolveMs: Date.now() - tr0, resolveParts: tm }, cands);
     remember(t);
   } else {
     const p = e.payload || {};
@@ -466,11 +490,12 @@ async function onAxiomFrame(raw) {
       userBio: p.user?.profile?.description?.text?.slice(0, 300) || null };
     append('events.jsonl', o);
     if (e.kind === 'following_update' && target) {
+      const tr0 = Date.now();
       const c = [...(await R.byHandle(target, relevant(who))), ...(await R.casIn(o.targetBio || '')).map(x => ({ ...x, src: 'bio-ca' })), ...(await R.casIn(o.targetUrl || '')).map(x => ({ ...x, src: 'profile-link-ca' })),
         ...(o.targetUrl ? (await R.byDomainLive(o.targetUrl, relevant(who))).map(x => ({ ...x, src: x.src === 'search-site' ? 'search-site' : 'profile-site', site: o.targetUrl })) : [])]
         .map(x => ({ ...x, how: 'follow', target: '@' + target.toLowerCase(), profileUrl: o.targetUrl, profileBio: o.targetBio, profileFollowers: o.targetFollowers }));
       log('FOLLOW @' + who, '-> @' + target, '(' + o.targetFollowers + ')', c.length ? 'HAS TOKEN' : '');
-      await emit({ handle: who, arrivedMs: arrived }, c);
+      await emit({ handle: who, arrivedMs: arrived, resolveMs: Date.now() - tr0 }, c);
     } else if (o.userBio) {
       await emit({ handle: who }, (await R.casIn(o.userBio)).map(x => ({ ...x, how: 'own-bio-ca', target: null })));
     }
