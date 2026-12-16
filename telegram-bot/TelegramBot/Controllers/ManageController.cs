@@ -187,7 +187,8 @@ public class ManageController : ControllerBase
                 notifyTrending = user.NotifyTrending,
                 repeatWindowMinutes = user.RepeatWindowMinutes,
                 minTokenAgeMinutes = user.MinTokenAgeMinutes,
-                notifyLocks = user.NotifyLocks
+                notifyLocks = user.NotifyLocks,
+                notifyXMajor = user.NotifyXMajor
             },
             locks = new
             {
@@ -243,6 +244,7 @@ public class ManageController : ControllerBase
         // Nullable on purpose, like NotifyPumpBuySell: a page cached from before this setting posts nothing, which must leave it alone.
         if (request.MinTokenAgeMinutes.HasValue) user.MinTokenAgeMinutes = Math.Clamp(request.MinTokenAgeMinutes.Value, 0, 129_600);
         if (request.NotifyLocks.HasValue) user.NotifyLocks = request.NotifyLocks.Value;   // nullable for pages cached from before lock alerts
+        if (request.NotifyXMajor.HasValue) user.NotifyXMajor = request.NotifyXMajor.Value;
 
         await _dbContext.SaveChangesAsync();
         await _activeUsers.RefreshNowAsync();   // the alert pipeline reads a copy of the users: make it see this change now, not in up to 2 minutes
@@ -870,7 +872,8 @@ public record UpdateManageSettingsRequest(
     int RepeatWindowMinutes,
     bool? NotifyPumpBuySell = null,
     int? MinTokenAgeMinutes = null,
-    bool? NotifyLocks = null);
+    bool? NotifyLocks = null,
+    bool? NotifyXMajor = null);
 
 public record UpdateLockSettingsRequest(decimal? MinPercent, int? MinDays, decimal? MinMarketCap, decimal? MaxMarketCap, int? MaxTokenAgeHours);
 

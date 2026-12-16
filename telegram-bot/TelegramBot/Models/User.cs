@@ -40,6 +40,8 @@ public class User
     // Lock alerts: a new Streamflow lock on a Solana token (StreamflowLockService), with this user's own limits. Null = no
     // limit. Paid and trial users get the full alert, free users the hidden one, like every other alert.
     public bool NotifyLocks { get; set; } = true;
+    // X Major Interaction alerts in Telegram (a big X account touching an existing project); the user's own mutes are XMajorDismissals.
+    public bool NotifyXMajor { get; set; } = true;
     // Features being tried before everyone gets them, comma separated ("xmajor"). The owner always has every one.
     public string? Features { get; set; }
     public decimal? LockMinPercent { get; set; } = 2m;        // % of the token's supply locked (default raised from 1 on 2026-11-15)

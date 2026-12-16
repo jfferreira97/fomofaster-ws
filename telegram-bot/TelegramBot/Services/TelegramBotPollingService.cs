@@ -420,7 +420,63 @@ GROUPCHAT is not affiliated with FOMO or Pump.fun.";
     private async Task HandleCallbackQueryAsync(CallbackQuery callbackQuery)
     {
         if (_botClient == null) return;
+        if (callbackQuery.Data is { } data && data.StartsWith("xm:", StringComparison.Ordinal))
+        {
+            await HandleXMajorCallbackAsync(callbackQuery, data);
+            return;
+        }
         await _botClient.AnswerCallbackQueryAsync(callbackQuery.Id, "Settings moved to the website: send /site", showAlert: true);
+    }
+
+    // The buttons under an X Major Interaction alert: xm:a|t|p:<alertId> mutes the account / the coin / the coin from that account for
+    // this user (same rows as the feed's mutes), xm:u:<dismissalId>:<alertId> takes it back, xm:n is only a label.
+    private async Task HandleXMajorCallbackAsync(CallbackQuery cq, string data)
+    {
+        var parts = data.Split(':');
+        try
+        {
+            if (parts.Length < 2 || parts[1] == "n") { await _botClient!.AnswerCallbackQueryAsync(cq.Id); return; }
+            var chatId = cq.Message?.Chat.Id ?? cq.From.Id;
+            using var scope = _serviceProvider.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.ChatId == chatId);
+            var alertId = int.TryParse(parts[^1], out var aid) ? aid : 0;
+            var alert = user is null || alertId == 0 ? null : await db.XMajorAlerts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == alertId);
+            if (user is null || alert is null) { await _botClient!.AnswerCallbackQueryAsync(cq.Id, "Not available any more"); return; }
+            var full = user.IsRN4L || (user.IsRegisteredNurse && user.RNExpiresAt > DateTime.UtcNow) || (user.TrialExpiresAt.HasValue && user.TrialExpiresAt.Value > DateTime.UtcNow);
+
+            if (parts[1] == "u" && parts.Length == 4 && int.TryParse(parts[2], out var dismissalId))
+            {
+                await db.XMajorDismissals.Where(d => d.Id == dismissalId && d.UserId == user.Id).ExecuteDeleteAsync();
+                await _botClient!.AnswerCallbackQueryAsync(cq.Id, "Unmuted");
+                if (cq.Message is { } m1)
+                    await _botClient!.EditMessageReplyMarkupAsync(m1.Chat.Id, m1.MessageId, XMajorTelegram.Buttons(alert, full));
+                return;
+            }
+            if (parts[1] is not ("a" or "t" or "p") || (!full && parts[1] != "a")) { await _botClient!.AnswerCallbackQueryAsync(cq.Id); return; }
+
+            var (kind, handle, address, label) = XMajorTelegram.MuteOf(alert, parts[1][0]);
+            var row = await db.XMajorDismissals.FirstOrDefaultAsync(d => d.UserId == user.Id && d.Kind == kind && d.Handle == handle && d.Address == address);
+            if (row is null)
+            {
+                row = new XMajorDismissal { UserId = user.Id, Kind = kind, Handle = handle, Address = address, At = DateTime.UtcNow };
+                db.XMajorDismissals.Add(row);
+                try { await db.SaveChangesAsync(); }
+                catch (DbUpdateException)   // a double tap: the unique row is there already
+                {
+                    db.ChangeTracker.Clear();
+                    row = await db.XMajorDismissals.FirstAsync(d => d.UserId == user.Id && d.Kind == kind && d.Handle == handle && d.Address == address);
+                }
+            }
+            await _botClient!.AnswerCallbackQueryAsync(cq.Id, "Muted " + label);
+            if (cq.Message is { } m2)
+                await _botClient!.EditMessageReplyMarkupAsync(m2.Chat.Id, m2.MessageId, XMajorTelegram.MutedButtons(alert, label, row.Id));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "X Major button {Data} failed", data);
+            try { await _botClient!.AnswerCallbackQueryAsync(cq.Id, "Couldn't do that, try again"); } catch { }
+        }
     }
 
     private async Task HandleCommandAsync(Message message, IUserService userService)

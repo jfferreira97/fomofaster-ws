@@ -114,7 +114,7 @@ public class TelegramService : ITelegramService
     // Chats Telegram has put under flood control, and until when. Skipped instantly, without a request or a send slot.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, DateTime> FloodUntil = new();
 
-    private async Task<int> SendWithRateLimitAsync(TelegramBotClient client, long chatId, string text, bool priority = false)
+    private async Task<int> SendWithRateLimitAsync(TelegramBotClient client, long chatId, string text, bool priority = false, ParseMode parseMode = ParseMode.Markdown, Telegram.Bot.Types.ReplyMarkups.IReplyMarkup? markup = null)
     {
         if (FloodUntil.TryGetValue(chatId, out var until))
         {
@@ -129,7 +129,8 @@ public class TelegramService : ITelegramService
                 var sent = await client.SendTextMessageAsync(
                     chatId: chatId,
                     text: text,
-                    parseMode: ParseMode.Markdown,
+                    parseMode: parseMode,
+                    replyMarkup: markup,
                     disableWebPagePreview: true
                 );
                 return sent.MessageId;
@@ -153,7 +154,8 @@ public class TelegramService : ITelegramService
             {
                 // A formatting slip shouldn't cost the user the alert: send it unformatted instead.
                 _logger.LogWarning("Telegram couldn't parse the Markdown for {ChatId} ({Error}), sending as plain text", chatId, ex.Message);
-                var plain = await client.SendTextMessageAsync(chatId: chatId, text: text, disableWebPagePreview: true);
+                var plainText = parseMode == ParseMode.Html ? System.Net.WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Replace(text, "<[^>]+>", "")) : text;
+                var plain = await client.SendTextMessageAsync(chatId: chatId, text: plainText, replyMarkup: markup, disableWebPagePreview: true);
                 return plain.MessageId;
             }
         }
@@ -600,6 +602,81 @@ public class TelegramService : ITelegramService
         _logger.LogInformation("✅ Notification sent to {Success}/{Total} users ({Failed} failed)",
             successCount, users.Count, failCount);
 
+    }
+
+    private static bool HasFullAccessNow(Models.User u) =>
+        u.IsRN4L || (u.IsRegisteredNurse && u.RNExpiresAt > DateTime.UtcNow) || (u.TrialExpiresAt.HasValue && u.TrialExpiresAt.Value > DateTime.UtcNow);
+
+    // X Major Interaction: who gets it = active users with the preference on (never the owner: the sidecar sends him his own copy),
+    // whose chain is not turned off or floored above this coin, minus whoever muted the account, the coin, or the coin from this account
+    // (and the coins the owner removed for everyone). Paid and trial users first, then the rest, the same queue and rate limit as every alert.
+    public async Task SendXMajorAlertAsync(XMajorAlert alert)
+    {
+        if (_botClient == null) return;
+        try
+        {
+            var address = XMajorTelegram.NormalizeAddress(alert.Address);
+            var users = _activeUserCache.GetActiveUsers().Where(u => u.NotifyXMajor && u.Id != _settings.OwnerUserId).ToList();
+            if (users.Count == 0) return;
+
+            if (ChainInfo.FromAlias(alert.Chain) is Chain chain)
+            {
+                var chainSettings = _chainSettingsCache.GetForChain(chain);
+                if (chainSettings.Count > 0)
+                    users = users.Where(u => !chainSettings.TryGetValue(u.Id, out var s)
+                        || (!s.IsDisabled && !(s.MinMarketCap.HasValue && alert.Mc > 0 && alert.Mc < (double)s.MinMarketCap.Value))).ToList();
+            }
+
+            using var scope = _serviceProvider.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var who = alert.Who;
+            var mutes = await db.XMajorDismissals.AsNoTracking()
+                .Where(d => (d.Kind == "token" && d.Address == address) || (d.Kind == "account" && d.Handle == who) || (d.Kind == "pair" && d.Handle == who && d.Address == address))
+                .Select(d => new { d.UserId, d.Kind }).ToListAsync();
+            if (mutes.Any(m => m.UserId == 0 && m.Kind == "token")) return;   // removed for everyone
+            var muted = mutes.Where(m => m.UserId != 0).Select(m => m.UserId).ToHashSet();
+            users = users.Where(u => !muted.Contains(u.Id)).ToList();
+            if (users.Count == 0) return;
+
+            users = users.OrderByDescending(u => u.IsRN4L).ThenByDescending(HasFullAccessNow).ThenByDescending(u => u.LastActiveAt ?? DateTime.MinValue).ToList();
+            var fullText = XMajorTelegram.Html(alert, true);
+            var freeText = XMajorTelegram.Html(alert, false);
+            var fullButtons = XMajorTelegram.Buttons(alert, true);
+            var freeButtons = XMajorTelegram.Buttons(alert, false);
+            var banner = System.Net.WebUtility.HtmlEncode(DeprecationBanner.Replace("\\_", "_")) + "\n\n";   // the banner is Markdown; this message is HTML
+
+            using var gate = new SemaphoreSlim(MaxParallelSends);
+            var blocked = new System.Collections.Concurrent.ConcurrentBag<long>();
+            var sent = 0;
+            await Task.WhenAll(users.Select(async u =>
+            {
+                var client = u.IsOnNewBot || _deprecatedBotClient == null ? _botClient : _deprecatedBotClient;
+                if (client == null) return;
+                var full = HasFullAccessNow(u);
+                var text = (client == _deprecatedBotClient && !u.IsOnNewBot ? banner : "") + (full ? fullText : freeText);
+                await gate.WaitAsync();
+                try
+                {
+                    await SendWithRateLimitAsync(client, u.ChatId, text, priority: full, parseMode: ParseMode.Html, markup: full ? fullButtons : freeButtons);
+                    Interlocked.Increment(ref sent);
+                }
+                catch (Telegram.Bot.Exceptions.ApiRequestException apiEx) when (apiEx.Message.Contains("bot was blocked by the user") || apiEx.Message.Contains("user is deactivated") || apiEx.Message.Contains("chat not found"))
+                {
+                    blocked.Add(u.ChatId);
+                }
+                catch (ChatFloodControlException) { }
+                catch (Exception ex) { _logger.LogWarning(ex, "X Major alert to {ChatId} failed", u.ChatId); }
+                finally { gate.Release(); }
+            }));
+
+            if (!blocked.IsEmpty)
+            {
+                var userService = scope.ServiceProvider.GetRequiredService<IUserService>();
+                foreach (var chatId in blocked) await userService.DeactivateUserAsync(chatId);
+            }
+            _logger.LogInformation("X Major alert @{Who} -> {Symbol}: sent to {Sent}/{Total} users", alert.Who, alert.Symbol, sent, users.Count);
+        }
+        catch (Exception ex) { _logger.LogError(ex, "X Major alert fan-out failed"); }
     }
 
     public async Task SendTestMessageAsync(long chatId, string message)

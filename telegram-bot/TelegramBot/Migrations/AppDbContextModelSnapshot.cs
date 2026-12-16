@@ -988,6 +988,9 @@ namespace TelegramBot.Migrations
                     b.Property<bool>("NotifyTrending")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("NotifyXMajor")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTime?>("RNExpiresAt")
                         .HasColumnType("TEXT");
 
