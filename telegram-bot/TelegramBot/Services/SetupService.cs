@@ -83,11 +83,18 @@ public class SetupService
 {
     public static readonly string[] Groups = { TraderCategories.Holder, TraderCategories.Runner, TraderCategories.Flipper, TraderCategories.Hourly, TraderCategories.Scalper };
     public static readonly string[] Extras = { "trending", "locks", "xmajor" };
-    // what comes ticked: the slow groups and the three extras (owner 2026-12-16: "calmo")
-    public static readonly IReadOnlySet<string> Defaults = new HashSet<string> { TraderCategories.Holder, TraderCategories.Runner, "trending", "locks", "xmajor" };
+    // what comes switched on: the slowest group and the three extras (owner 2026-12-16)
+    public static readonly IReadOnlySet<string> Defaults = new HashSet<string> { TraderCategories.Holder, "trending", "locks", "xmajor" };
 
     private static readonly Dictionary<string, string> ExtraLabels = new() { ["trending"] = "Trending", ["locks"] = "Locks", ["xmajor"] = "𝕏 Major Interactions" };
-    private static readonly Dictionary<string, string> ExtraShort = new() { ["trending"] = "Trending", ["locks"] = "Locks", ["xmajor"] = "𝕏 Major" };
+    private static readonly Dictionary<string, string> ExtraButton = new() { ["trending"] = "🔥 Trending", ["locks"] = "🔒 Locks", ["xmajor"] = "𝕏 Major Interactions" };
+    // what the three extras are, selling them in a line each (never a speed claim, never where the data comes from)
+    private static readonly Dictionary<string, string> ExtraDesc = new()
+    {
+        ["trending"] = "Our own algorithm. It fires when traders who, together on a coin, have sent it up more often than not all pile into the same token within minutes.",
+        ["locks"] = "A token's supply gets locked or burned: the team taking supply off the table.",
+        ["xmajor"] = "An X account with a huge following reposts, quotes, replies to or follows a coin's project. You see it as it happens, with the post.",
+    };
 
     private readonly AppDbContext _db;
     private readonly ITraderService _traders;
@@ -99,7 +106,8 @@ public class SetupService
     { _db = db; _traders = traders; _activeUsers = activeUsers; _rates = rates; _logger = logger; }
 
     public static string Label(string id) => ExtraLabels.TryGetValue(id, out var l) ? l : TraderCategories.All.First(c => c.Id == id).Label;
-    public static string Desc(string id) => ExtraLabels.ContainsKey(id) ? "" : TraderCategories.All.First(c => c.Id == id).Description;
+    public static string Pretty(string id) => ExtraButton.TryGetValue(id, out var b) ? b : Label(id);
+    public static string Desc(string id) => ExtraDesc.TryGetValue(id, out var d) ? d : TraderCategories.All.First(c => c.Id == id).Description;
     public double PerHour(string id) => _rates.PerHour(id);
     public double Total(IEnumerable<string> on) => on.Sum(_rates.PerHour);
 
@@ -111,6 +119,16 @@ public class SetupService
         if (perHour < 60) return "~" + Math.Round(perHour).ToString(CultureInfo.InvariantCulture) + "/h";
         var m = perHour / 60;
         return "~" + (m < 10 ? m.ToString("0.#", CultureInfo.InvariantCulture) : Math.Round(m).ToString(CultureInfo.InvariantCulture)) + "/min";
+    }
+
+    // both ways, for the total under the choice: "~59/h · ~1/min"
+    public static string BothRates(double perHour)
+    {
+        if (!(perHour > 0)) return "rare";
+        var h = perHour < 1 ? "under 1/h" : "~" + Math.Round(perHour).ToString(CultureInfo.InvariantCulture) + "/h";
+        var m = perHour / 60;
+        var min = m < 0.1 ? "under 0.1/min" : "~" + (m < 10 ? m.ToString("0.#", CultureInfo.InvariantCulture) : Math.Round(m).ToString(CultureInfo.InvariantCulture)) + "/min";
+        return h + " · " + min;
     }
 
     // What the choice shows ticked: a finished setup shows what the user has; an unfinished one starts from the defaults.
@@ -148,35 +166,31 @@ public class SetupService
     }
 
     // ---------- the Telegram menu ----------
-    // Which message the menu sits under: n = a brand-new user, b = someone coming back (or an unfinished setup on /start),
-    // e = the one-off note to users who were there before setup existed (their alerts keep coming until they save).
+    // One message for everyone it goes to (owner 2026-12-16: no separate texts for new, returning and existing users). The kind
+    // letter in the buttons' data is kept only so old messages still parse.
     public string MenuText(char kind, User u, string siteLink)
     {
         var trial = u.TrialExpiresAt > DateTime.UtcNow && !(u.IsRN4L || (u.IsRegisteredNurse && u.RNExpiresAt > DateTime.UtcNow));
         var groups = string.Join("\n\n", Groups.Select(g => $"*{Label(g)}* · {RateText(PerHour(g))}\n{Desc(g)}"));
-        var extras = Total(Extras);
-        var extrasLine = $"Plus Trending, Locks and 𝕏 Major Interactions, {(extras < 1 ? "under one" : "about " + Math.Round(extras).ToString(CultureInfo.InvariantCulture))} an hour together.";
-        var site = $"Prefer a bigger screen? [Set it up on the site]({siteLink})";
-        var head = kind switch
-        {
-            'n' => "*Welcome to GROUPCHAT*\n\nLive alerts when top FOMO and Pump.fun traders buy, sell, call or post a thesis, with the contract and trade links:\n\n"
-                 + "👀 | MOONCAT at $85K MC 🟢 traderone bought $2,400\n\n"
-                 + (trial ? "Your free trial is on. " : "") + "Pick whose alerts you want. Nothing is sent until you tap Start.",
-            'b' => "*Welcome back to GROUPCHAT*\n\n" + (trial ? "Your free trial is on. " : "") + "Pick whose alerts you want. Nothing is sent until you tap Start.",
-            _ => "*Pick whose alerts you get*\n\nTraders are now sorted into groups by how their calls play out. Choose yours below. Your alerts keep coming as they are until you tap Save.",
-        };
-        return $"{head}\n\n{groups}\n\n{extrasLine}\n\n{site}";
+        var extras = string.Join("\n\n", Extras.Select(x => $"{ExtraButton[x]} · {RateText(PerHour(x))}\n{Desc(x)}"));
+        return "*GROUPCHAT: pick your alerts*\n\n"
+             + "Live alerts when top FOMO and Pump.fun traders buy, sell, call or post a thesis, with the contract and trade links:\n\n"
+             + "👀 | MOONCAT at $85K MC 🟢 traderone bought $2,400\n\n"
+             + (trial ? "Your free trial is on. " : "") + "Pick the trader groups you want:\n\n"
+             + groups + "\n\n*On top of that*\n\n" + extras
+             + $"\n\nPrefer a bigger screen? [Set it up on the site]({siteLink})";
     }
 
     public InlineKeyboardMarkup MenuKeyboard(char kind, IReadOnlySet<string> on)
     {
-        InlineKeyboardButton B(string id) => InlineKeyboardButton.WithCallbackData((on.Contains(id) ? "✓ " : "") + (ExtraShort.TryGetValue(id, out var s) ? s : Label(id)), $"ob:t:{id}:{kind}");
-        var go = on.Count == 0 ? "Pick at least one" : (kind == 'e' ? "Save" : "Start alerts") + " · " + RateText(Total(on));
+        InlineKeyboardButton B(string id) => InlineKeyboardButton.WithCallbackData((on.Contains(id) ? "🟢 " : "🔴 ") + (ExtraButton.TryGetValue(id, out var s) ? s : Label(id)), $"ob:t:{id}:{kind}");
+        var go = on.Count == 0 ? "Pick at least one" : "Save · " + BothRates(Total(on));
         return new InlineKeyboardMarkup(new[]
         {
             new[] { B(Groups[0]), B(Groups[1]) },
             new[] { B(Groups[2]), B(Groups[3]), B(Groups[4]) },
-            Extras.Select(B).ToArray(),
+            new[] { B("trending"), B("locks") },
+            new[] { B("xmajor") },
             new[] { InlineKeyboardButton.WithCallbackData(go, $"ob:go:{kind}") },
         });
     }
@@ -187,7 +201,7 @@ public class SetupService
         var on = new HashSet<string>();
         foreach (var row in kb?.InlineKeyboard ?? Enumerable.Empty<IEnumerable<InlineKeyboardButton>>())
             foreach (var b in row)
-                if (b.CallbackData is { } d && d.StartsWith("ob:t:", StringComparison.Ordinal) && b.Text.StartsWith("✓ ", StringComparison.Ordinal))
+                if (b.CallbackData is { } d && d.StartsWith("ob:t:", StringComparison.Ordinal) && (b.Text.StartsWith("🟢", StringComparison.Ordinal) || b.Text.StartsWith("✓ ", StringComparison.Ordinal)))
                     on.Add(d.Split(':')[2]);
         return on;
     }
