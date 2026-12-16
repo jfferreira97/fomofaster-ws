@@ -3,7 +3,7 @@
 //  protected: proven in our data (vip-watchlist tokens>=3), a signal in the last 14 days, cited by >=2 traders
 //             in the last 30 days, or added less than 7 days ago.
 //  candidates: cited by >=2 distinct traders in the last 30 days (traders' own accounts excluded), then Axiom top-handles.
-const { chromium } = require('playwright');
+const { axiomPage } = require('./axiom-cdp.cjs');   // raw CDP: Playwright's connectOverCDP hangs on the Axiom Chromes
 const { DatabaseSync } = require('node:sqlite');
 const fs = require('fs');
 const path = require('path');
@@ -47,11 +47,8 @@ const sigBy = {}; for (const s of readJsonl('signals.jsonl')) if (now - s.at < 1
 const actBy = {}; for (const t of readJsonl('tweets.jsonl')) if (now - t.arrivedMs < 14 * DAY) actBy[t.handle] = (actBy[t.handle] || 0) + 1;
 
 (async () => {
-  const b = await chromium.connectOverCDP('http://127.0.0.1:' + PORT);
-  const p = await b.contexts()[0].newPage();
+  const p = await axiomPage(PORT);
   try {
-    await p.goto('https://axiom.trade/pulse', { waitUntil: 'domcontentloaded' });
-    await p.waitForTimeout(5000);
     const api = (method, u, body) => p.evaluate(async ([method, u, body]) => {
       const r = await fetch('https://api.axiom.trade/social-tracker/' + u, { method, credentials: 'include', headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
       return { s: r.status, j: await r.json().catch(() => null) };

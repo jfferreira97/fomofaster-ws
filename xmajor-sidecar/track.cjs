@@ -1,7 +1,7 @@
 // node xmajor-sidecar/track.cjs <handle> [handle...]  — puts accounts on the Axiom X lists by hand (the opposite of untrack.cjs):
 // fills free slots on account 2 (CDP 9335) first, then account 1 (9334). Add them to must-watch.json too so rotation keeps them.
-// Uses a tab of its own per Chrome and closes only that tab.
-const { chromium } = require('playwright');
+// Works in the axiom.trade tab already open in each Chrome (axiom-cdp.cjs), never opens or closes one.
+const { axiomPage } = require('./axiom-cdp.cjs');   // raw CDP: Playwright's connectOverCDP hangs on the Axiom Chromes
 const fs = require('fs');
 const path = require('path');
 const DIR = path.join(__dirname, 'data');
@@ -12,10 +12,7 @@ if (!todo.length) { console.log('usage: track.cjs <handle> [handle...]'); proces
     if (!todo.length) break;
     let pg;
     try {
-      const b = await chromium.connectOverCDP('http://127.0.0.1:' + port);
-      pg = await b.contexts()[0].newPage();
-      await pg.goto('https://axiom.trade/pulse', { waitUntil: 'domcontentloaded', timeout: 60000 });
-      await pg.waitForTimeout(4000);
+      pg = await axiomPage(port);
       const api = (method, u, body) => pg.evaluate(async ([method, u, body]) => {
         const r = await fetch('https://api.axiom.trade/social-tracker/' + u, { method, credentials: 'include', headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
         return { s: r.status, j: await r.json().catch(() => null) };
