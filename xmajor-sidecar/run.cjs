@@ -230,7 +230,6 @@ function links(s) {
   const L = [];
   if (s.tweetId) L.push(`<a href="https://x.com/${s.who}/status/${s.tweetId}">${KIND[s.type] || 'post'}</a>`);
   if (s.subId && s.subHandle) L.push(`<a href="https://x.com/${s.subHandle}/status/${s.subId}">original</a>`);
-  if (s.how === 'follow') L.push(`<a href="https://x.com/${s.who}/following">following list</a>`);
   if (s.target && String(s.target).startsWith('@')) L.push(`<a href="https://x.com/${String(s.target).slice(1)}">${esc(s.target)}</a>`);
   else if (s.target && s.how === 'website') L.push(`<a href="https://${esc(String(s.target).replace(/^https?:\/\//, ''))}">site</a>`);
   L.push(`<a href="https://dexscreener.com/${s.chain}/${s.address}">chart</a>`);
@@ -328,8 +327,8 @@ async function notifyOwner(s) {
   s.id = s.id || Date.now().toString(36);
   // decluttered 2026-12-15 (owner): header, market, CA, the one line saying how the post points at the coin, the post, one line of links
   const why = s.vip && s.vip !== 'mega account' ? ' · ' + esc(s.vip) : '';
-  const html = (s.confluence ? `🔥 <b>2nd major account on this project</b> (after ${s.confluence.map(h => xl('@' + h)).join(', ')})\n` : '') + `👁 <b>X Major Interaction</b> · ${ACT(s)}\n${xl('@' + s.who)} (${fol(s.followers)}${why}) ${verbOf(s)} ${s.target ? xl(s.target) + ' → ' : ''}<b><a href="${chart}">$${esc(s.symbol)}</a></b> (${s.chain})\n` +
-    `mc ${fmtK(s.start.mc)} · liq ${fmtK(s.start.liq)}\n<code>${s.address}</code>\n\n` + (s.evidence?.length ? xl(String(s.evidence[0]).replace(/^🔎 LINK: /, '🔎 ')) : '🔎 ' + xl(s.why || '')) + (s.text ? `\n<i>“${xl(s.text.slice(0, 160))}”</i>` : '') + '\n\n' + links(s).join(' · ');
+  const html = (s.confluence ? `🔥 <b>2nd major account on this project</b> (after ${s.confluence.map(h => xl('@' + h)).join(', ')})\n` : '') + `𝕏 <b>X Major Interaction</b> · ${ACT(s)}\n${xl('@' + s.who)} (${fol(s.followers)}${why}) ${verbOf(s)} ${s.target ? xl(s.target) + ' → ' : ''}<b><a href="${chart}">$${esc(s.symbol)}</a></b> (${s.chain})\n` +
+    `mc ${fmtK(s.start.mc)} · liq ${fmtK(s.start.liq)}\n<code>${s.address}</code>\n\n` + (s.evidence?.length ? xl(String(s.evidence[0]).replace(/^🔎\s*(LINK:\s*)?/u, '')) : xl(s.why || '')) + (s.text ? `\n<i>“${xl(s.text.slice(0, 160))}”</i>` : '') + '\n\n' + links(s).join(' · ');
   for (let i = 0; i < 3; i++) {
     try {
       const r = await fetch(`https://api.telegram.org/bot${process.env.ADMIN_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: process.env.ALERT_CHAT_ID, text: html, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: { inline_keyboard: [[{ text: '🗑 Untrack @' + s.who, callback_data: 'untrack:' + s.who }]] } }), signal: AbortSignal.timeout(10000) });
