@@ -1548,7 +1548,7 @@
                                     <th class="pin-l" data-sort="handle"><button type="button" class="th-sort">Trader <span class="sort-ind"></span></button></th>
                                     <th class="num" data-sort="score"><button type="button" class="th-sort" title="How actionable their calls are, ranked against every trader. 99 = top 1%.">Score <span class="sort-ind"></span></button></th>
                                     <th class="num" data-sort="style"><button type="button" class="th-sort" title="Their category, from how following them has played out. Hover a badge for details">Category <span class="sort-ind"></span></button></th>
-                                    <th class="num" data-sort="avg"><button type="button" class="th-sort" title="What you'd have made per alert playing them their category's way: bought ~1 min after the alert, after fees. Last 30 days.">Avg / alert <span class="sort-ind"></span></button></th>
+                                    <th class="num" data-sort="avg"><button type="button" class="th-sort" title="What you'd have made per alert playing them their category's way: bought right after the alert at a follower's price, after fees. Last 30 days.">Avg / alert <span class="sort-ind"></span></button></th>
                                     <th class="num" data-sort="fast"><button type="button" class="th-sort" title="Share of calls that pumped +50% within 15 minutes of the alert">+50% 15m <span class="sort-ind"></span></button></th>
                                     <th class="num" data-sort="topeak"><button type="button" class="th-sort" title="How high their calls typically run within 24h (median, as a multiple of your entry), and how long the ones that run +30% or more take to get there">Peak (24h) <span class="sort-ind"></span></button></th>
                                     <th class="num" data-sort="cap"><button type="button" class="th-sort" title="Median marketcap for their calls/theses">Avg MC <span class="sort-ind"></span></button></th>
@@ -3425,7 +3425,7 @@ function renderProfile() {
             ${tile(peakTime(i.medianMinutesToPeak), 'typical time to peak (24h)', '', i.medianMinutesToPeak != null ? 'When one of their calls runs (+30% or more), it usually tops out ' + peakTime(i.medianMinutesToPeak) + ' after the alert, looking at the first 24h.' : '')}
             ${tile(i.alertsPerDay != null ? trimNum(i.alertsPerDay) : '–', 'alerts a day', '', i.alertsPerDay != null ? 'You\'d get about ' + trimNum(i.alertsPerDay) + ' alerts a day from them.' : '')}
             ${tile(i.medianMcap != null ? usd(i.medianMcap) : '–', 'typical entry cap', '', 'Median market cap at their ' + (BASIS_LABEL[i.basis] ?? 'calls') + '.')}
-            ${tile(i.calls, 'calls analysed', '', i.calls + ' of their ' + (BASIS_LABEL[i.basis] ?? 'calls') + ' in the last 30 days, each replayed as if you bought ~1 min after the alert, after fees.')}
+            ${tile(i.calls, 'calls analysed', '', i.calls + ' of their ' + (BASIS_LABEL[i.basis] ?? 'calls') + ' in the last 30 days, each replayed as if you bought right after the alert at the price a follower could get, after fees.')}
         </div>` : '<div class="pf-summary">No calls in the last 30 days to rate yet.</div>'}
         ${hasPnl ? `<div class="pf-section">Their own results (public)</div>
         <div class="pf-tiles">
