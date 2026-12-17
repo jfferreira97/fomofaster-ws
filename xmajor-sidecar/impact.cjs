@@ -5,7 +5,7 @@
 // Runs every 3 h from the scheduled task "xmajor-movers" (the Claude review task is off since 2026-12-17), in a tab of its own
 // on the Axiom Chrome (CDP 9334), one request every 1.2 s.
 // A run that hangs on the Chrome (one sat from 12-16 01:23 for a day and blocked every later run) is ended after 45 minutes.
-setTimeout(() => { console.error(new Date().toISOString().slice(0, 19), 'impact: 45 min limit, exiting'); process.exit(2); }, 45 * 60e3).unref();
+setTimeout(() => { console.error(new Date().toISOString().slice(0, 19), 'impact: 45 min limit, exiting'); process.exit(2); }, 45 * 60e3);   // not unref: a run stuck on a promise the page never answers would otherwise end silently (07:06 run, 12-17)
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
@@ -45,13 +45,13 @@ const aggregate = () => {
 };
 
 (async () => {
-  if (!todo.length) { log('nothing new; live movers', aggregate()); return; }
+  if (!todo.length) { log('nothing new; live movers', aggregate()); process.exit(0); }
   const b = await chromium.connectOverCDP('http://127.0.0.1:9334');
   const pg = await b.contexts()[0].newPage();
   const bye = async (c) => { await pg.close().catch(() => {}); process.exit(c); };
   process.on('SIGINT', () => bye(0)); process.on('SIGTERM', () => bye(0));
   try {
-    await pg.goto('https://axiom.trade/pulse', { waitUntil: 'domcontentloaded', timeout: 60000 }); await pg.waitForTimeout(4000);
+    await pg.goto('https://axiom.trade/pulse', { waitUntil: 'domcontentloaded', timeout: 60000 }); await pg.bringToFront().catch(() => {}); await pg.waitForTimeout(4000);   // Chrome freezes background tabs: their fetches never answer
     let n = 0, fails = 0;
     for (const { k, s, P } of todo) {
       let r;
