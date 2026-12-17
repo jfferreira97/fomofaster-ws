@@ -76,7 +76,8 @@ function calloutFromEvent(raw: unknown): PumpFeedItem | null {
     || !e.coin?.mint || typeof e.coin.chainId !== 'number' || !e.createdAt) return null;
   return {
     kind: 'callout',
-    author: { userId: e.author.userId, userName: e.author.userName, walletAddress: e.author.walletAddress ?? null },
+    // the whole author (xUsername, profileImage...): the feed's trader picture and the X Major scripts read them; only 3 fields were kept from 12-11
+    author: { ...(e.author as object), userId: e.author.userId, userName: e.author.userName, walletAddress: e.author.walletAddress ?? null } as PumpFeedItem['author'],
     coinMint: e.coin.mint, chainId: e.coin.chainId, symbol: e.coin.symbol ?? '',
     marketCap: c.calloutMarketCap ?? null, createdAt: e.createdAt,
     callout: { calloutId: c.calloutId, thesis: c.thesis },
