@@ -2,7 +2,10 @@
 // account posting / replying / quoting / reposting a CA, or following / mentioning a project's X or site), alerted or not,
 // is measured on Axiom's 1m chart once 16 min have passed. Same event rule as movers-study.cjs. Accounts that keep waking up
 // existing tokens land in movers-live.json, which run.cjs reads next to movers.json (VIP gate) and rotate.cjs protects.
-// Runs from vipwatch-review.cmd every 3 h, in a tab of its own on the Axiom Chrome (CDP 9334), one request every 1.2 s.
+// Runs every 3 h from the scheduled task "xmajor-movers" (the Claude review task is off since 2026-12-17), in a tab of its own
+// on the Axiom Chrome (CDP 9334), one request every 1.2 s.
+// A run that hangs on the Chrome (one sat from 12-16 01:23 for a day and blocked every later run) is ended after 45 minutes.
+setTimeout(() => { console.error(new Date().toISOString().slice(0, 19), 'impact: 45 min limit, exiting'); process.exit(2); }, 45 * 60e3).unref();
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
