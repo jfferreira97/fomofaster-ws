@@ -138,7 +138,7 @@ public static class FollowerReplay
             var all = new List<PriceBar>(f);
             all.AddRange(tail0);
             var late = Run(f[0].O, f[0].T, all.Where(b => b.T <= f[0].T + 24 * Hour).ToList(), "1s");
-            return callPrice > 0 ? late with { PriceAtCall = callPrice, AtCall = Run(callPrice.Value, t, all.Where(b => b.T <= t + 24 * Hour).ToList(), "1s") } : late;
+            return callPrice > 0 && SameScale(callPrice.Value, f[0].O) ? late with { PriceAtCall = callPrice, AtCall = Run(callPrice.Value, t, all.Where(b => b.T <= t + 24 * Hour).ToList(), "1s") } : late;
         }
         if (!(f[iE].C > 0)) return null;
         var iC = -1;   // last bar at or before the call second
@@ -160,11 +160,15 @@ public static class FollowerReplay
         var tF = t + FollowDelayMs;
         var follower = Run(f[iE].C, tF, PathAfter(iE, tF), "1s");
         if (iC < 0)
-            return callPrice > 0 ? follower with { PriceAtCall = callPrice, AtCall = Run(callPrice.Value, t, PathAfter(-1, t), "1s") } : follower;
+            return callPrice > 0 && SameScale(callPrice.Value, f[iE].C) ? follower with { PriceAtCall = callPrice, AtCall = Run(callPrice.Value, t, PathAfter(-1, t), "1s") } : follower;
         // the trader buys in the call's own second: that second's open is the price before the rush, its close is already after it
         var pC = f[iC].T == t / 1000 * 1000 ? f[iC].O : f[iC].C;
         return follower with { PriceAtCall = pC, AtCall = Run(pC, t, PathAfter(iC, t), "1s") };
     }
+
+    // The call's own price (FOMO price, or mcap / 1B on pump.fun) can be on another scale than the capture (another supply or quote):
+    // one gap of a million times wrecked a trader's average (NEURANOVA9, 12-15). More than 25x apart = not the same price.
+    private static bool SameScale(double a, double b) => a > 0 && b > 0 && a < b * 25 && a > b / 25;
 
     // The replay itself: buy at e at time tE, then walk the bars (oldest first, all after the entry).
     private static ReplayResult Run(double e, long tE, List<PriceBar> path, string mode)
