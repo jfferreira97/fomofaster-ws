@@ -35,18 +35,6 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlite("Data Source=fomofaster_ws.db")
            .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning)));
 
-// Configure CORS for development
-builder.Services.AddCors(options =>
-{
-    options.AddPolicy("AllowAll",
-        policy =>
-        {
-            policy.AllowAnyOrigin()
-                  .AllowAnyMethod()
-                  .AllowAnyHeader();
-        });
-});
-
 // Register services
 builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddScoped<ReferralService>();
@@ -161,6 +149,35 @@ app.UseExceptionHandler(b => b.Run(async ctx =>
     await ctx.Response.WriteAsJsonAsync(new { status = "error", message = "Internal error" });
 }));
 
+// The public site reaches this backend only through Caddy and the Cloudflare tunnel, which pass just the paths below (C:\caddy\Caddyfile,
+// @public). The backend enforces the same list itself, so one loose Caddy line can't open the rest: the dashboard and the admin API
+// (grants, sweeps, broadcast, config) answer only this machine and the owner's tailnet (tailscale serve), never a request that came
+// through the tunnel. Keep this list in step with the Caddyfile.
+string[] publicExact = { "/manage", "/feed", "/api/feed/stream", "/api/track", "/robots.txt", "/ai.txt", "/llms.txt", "/.well-known/tdmrep.json", "/groupchat-logo.png" };
+string[] publicPrefix = { "/api/feed/img/", "/api/auth/", "/api/manage/", "/r/", "/api/referral/", "/logos/", "/img/" };
+static bool Tailnet(System.Net.IPAddress ip) { var b = ip.MapToIPv4().GetAddressBytes(); return b[0] == 100 && (b[1] & 0xC0) == 64; }   // 100.64.0.0/10
+app.Use(async (ctx, next) =>
+{
+    var h = ctx.Request.Headers;
+    var fwd = h["X-Forwarded-For"].ToString().Split(',')[0].Trim();
+    // cloudflared always adds Cf-Ray / Cf-Connecting-Ip, and Caddy sets X-Forwarded-For to the visitor's public IP; tailscale serve sets a 100.x one
+    var viaTunnel = h.ContainsKey("Cf-Ray") || h.ContainsKey("Cf-Connecting-Ip")
+        || (fwd.Length > 0 && !(System.Net.IPAddress.TryParse(fwd, out var f) && (System.Net.IPAddress.IsLoopback(f) || Tailnet(f))));
+    var remote = ctx.Connection.RemoteIpAddress;
+    var trusted = !viaTunnel && remote != null && (System.Net.IPAddress.IsLoopback(remote) || Tailnet(remote));
+    if (!trusted)
+    {
+        var p = ctx.Request.Path.Value ?? "";
+        if (!publicExact.Any(x => string.Equals(p, x, StringComparison.OrdinalIgnoreCase))
+            && !publicPrefix.Any(x => p.StartsWith(x, StringComparison.OrdinalIgnoreCase)))
+        {
+            ctx.Response.StatusCode = 404;
+            return;
+        }
+    }
+    await next();
+});
+
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
@@ -184,7 +201,8 @@ app.MapGet("/.well-known/tdmrep.json", () => Results.Json(new[]
     new Dictionary<string, object> { ["location"] = "/", ["tdm-reservation"] = 1 }
 }));
 
-app.UseCors("AllowAll");
+// no CORS policy: every page that calls this backend is served by it (same origin), and the sidecars call it server-side.
+// AllowAnyOrigin let any web page open in a browser on this machine or the tailnet call the admin API.
 app.UseAuthorization();
 app.MapControllers();
 
