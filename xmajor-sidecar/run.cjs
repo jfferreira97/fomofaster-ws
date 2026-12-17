@@ -522,6 +522,9 @@ async function onAxiomFrame(raw) {
     const tm = {}, tr0 = Date.now();
     // the poster's follower count is read while the coin is looked up, not after (a first-seen poster cost 824 ms after the lookup)
     if (relevant(who) && followers[who] == null) followersOf(who).catch(() => {});
+    // the X profiles the checks after the lookup read (the poster's own for the self check, the named accounts' for the owner
+    // check) start now, alongside the lookup: read after it, they cost 0.6-1.2 s on 10 of 30 alerts (12-17)
+    if (relevant(who)) for (const h of [who, t.subHandle, ...t.mentions].filter((x, i, a) => x && a.indexOf(x) === i).slice(0, 7)) xProfile(h).catch(() => {});
     // Axiom cuts long posts ("…") and lists only the mentions it kept: a big account's monthly roundup named a project
     // at character 2200 of 4091 and we never saw it. For an account that can alert, read the whole post from X first.
     if (/…\s*$/.test(t.text) && relevant(who)) {
@@ -554,6 +557,7 @@ async function onAxiomFrame(raw) {
     append('events.jsonl', o);
     if (e.kind === 'following_update' && target) {
       const tr0 = Date.now();
+      if (relevant(who)) { xProfile(who).catch(() => {}); xProfile(target).catch(() => {}); }   // read alongside the lookup (see above)
       const [byH, bioCa, urlCa, site] = await Promise.all([R.byHandle(target, relevant(who)), R.casIn(o.targetBio || ''), R.casIn(o.targetUrl || ''), o.targetUrl ? R.byDomainLive(o.targetUrl, relevant(who)) : []]);
       const c = [...byH, ...bioCa.map(x => ({ ...x, src: 'bio-ca' })), ...urlCa.map(x => ({ ...x, src: 'profile-link-ca' })),
         ...site.map(x => ({ ...x, src: x.src === 'search-site' ? 'search-site' : 'profile-site', site: o.targetUrl }))]
