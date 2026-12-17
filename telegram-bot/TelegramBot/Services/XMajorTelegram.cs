@@ -33,10 +33,9 @@ public static class XMajorTelegram
     // masked, and the post and the target (which would give the coin away) stay out, like the other alerts.
     public static string Html(XMajorAlert a, bool full)
     {
-        var why = NoSource(a.Why);
-        var whyPart = why.Length > 0 && !string.Equals(why, "mega account", StringComparison.OrdinalIgnoreCase) ? " · " + Esc(why) : "";
+        // no "(69k · moved 3 tokens before)" for users: followers and why an account is watched are ours (owner, 12-17); the admin copy keeps them
         var head = $"𝕏 <b>X Major Interaction</b> · {Esc(a.Act)}\n";
-        var who = $"{AccountLink(a.Who)} ({Fol(a.WhoFollowers)}{whyPart}) {Esc(a.Verb)} ";
+        var who = $"{AccountLink(a.Who)} {Esc(a.Verb)} ";
         var market = $"mc {FmtK(a.Mc)} · liq {FmtK(a.Liq)}\n";
         if (!full)
             return head + who + $"<b>a coin</b> ({Esc(a.Chain)})\n" + market + $"<code>{Esc(Hidden(a.Address))}</code>\n\n{Esc(TelegramService.SubscribeFooter)}";
