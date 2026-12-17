@@ -244,8 +244,12 @@ async function byHandleLive(h) {
   // a CA in the account's own bio is the strongest live link
   const bioCa = (await bioP).map(t => ({ ...t, src: 'bio-ca' }));
   if (bioCa.length) return bioCa.slice(0, 2);
-  // then its pinned / recent posts, and the website on its profile
-  const tl = await tlP;
+  // then its pinned / recent posts, and the website on its profile. The profile website's coin, found before the posts are read,
+  // does not wait for them (the coin must list that site, so it is the account's): @centrifuge took 1.3 s that way (12-17)
+  const siteFirst = siteP.then(e => (e && e.l.length ? { e } : new Promise(() => {})));
+  const first = await Promise.race([tlP.then(tl => ({ tl })), siteFirst]);
+  if (first.e) return first.e.l.map(t => ({ ...t, src: 'profile-site', site: hostOf(first.e.s) }));
+  const tl = first.tl;
   if (tl.cas.length) return tl.cas;
   if (tl.site) {
     const early = await siteP;
