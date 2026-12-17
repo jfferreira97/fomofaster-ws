@@ -108,7 +108,10 @@ async function isLoggedIn(page: import('playwright').Page): Promise<boolean> {
 // Since 2026-11-30 the plain cookie fetch of the alerts feed gets a 403 "Client not allowed" (callouts, reposts and replies stopped; trades still came by stream).
 // Variants: 0 = cookie only (old), 1 = + pump.fun's own x-pump-source/platform headers, 2 = + the user JWT as a Bearer header, like the site's client.
 // The first 403 runs alertsDiagnose(), which logs each variant's status and error body (never a token) and keeps the first that works.
-let alertsVariant = 1;   // 1 since 2026-12-06: without the x-pump-source header pump.fun answers 403 "Client not allowed"
+// When the last fresh browser was opened because of 401s (see the heartbeat): at most one every 30 minutes, so a real logout
+// does not loop and still reaches the owner as logged out.
+let authRelaunchAt = 0;
+let alertsVariant = 1;  // 1 since 2026-12-06: without the x-pump-source header pump.fun answers 403 "Client not allowed"
 async function fetchAlerts(page: import('playwright').Page, apiUrl: string = ALERTS_API, variant: number = alertsVariant): Promise<AlertsProbeResult & { body?: string }> {
   const result = await page.evaluate(async ([url, v]) => {
     const headers: Record<string, string> = {};
@@ -571,6 +574,14 @@ async function session(firstRun: boolean): Promise<void> {
     hbInterval = setInterval(() => {
       // A 401 right after a launch or a reload can be the page still refreshing its token: only a minute of them counts.
       const loggedOut = authFails >= 2 && authFailSince !== null && Date.now() - authFailSince >= 60_000;
+      // 401s while the login is still valid (2026-12-02 and 12-17: presence and the alerts API both 401, nothing more came in for
+      // hours, and a fresh browser fixed it at once): after 3 minutes of them, close this browser and open a fresh one.
+      if (loggedOut && Date.now() - authFailSince! >= 3 * 60_000 && Date.now() - authRelaunchAt >= 30 * 60_000) {
+        authRelaunchAt = Date.now();
+        console.warn(`${ts()} [main] 401s for ${Math.round((Date.now() - authFailSince!) / 60_000)} min: opening a fresh browser`);
+        endSession('401s from pump.fun with the login still valid');
+        return;
+      }
       heartbeat({
         state: loggedOut ? 'logged_out' : 'ok',
         since: loggedOut && authFailSince ? new Date(authFailSince).toISOString() : null,
