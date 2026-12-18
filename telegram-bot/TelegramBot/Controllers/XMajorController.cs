@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -23,11 +24,17 @@ public class XMajorController : ControllerBase
     private readonly IHttpClientFactory _http;
     private readonly IConfiguration _config;
     private readonly ILogger<XMajorController> _logger;
+    private readonly CandleClient _candles;
 
-    public XMajorController(AppDbContext db, WebSessionService sessions, IOptions<TelegramSettings> telegram, IHttpClientFactory http, IConfiguration config, ILogger<XMajorController> logger)
+    public XMajorController(AppDbContext db, WebSessionService sessions, IOptions<TelegramSettings> telegram, IHttpClientFactory http, IConfiguration config, ILogger<XMajorController> logger, CandleClient candles)
     {
-        _db = db; _sessions = sessions; _telegram = telegram.Value; _http = http; _config = config; _logger = logger;
+        _db = db; _sessions = sessions; _telegram = telegram.Value; _http = http; _config = config; _logger = logger; _candles = candles;
     }
+
+    // Full access = the owner, or the same rule every other alert kind uses (lifetime, paid and unexpired, or a running trial).
+    private static bool IsFull(User u, bool admin) => admin || FeedService.HasFullAccess(u);
+
+    private bool PublicOpen => !string.Equals(_config["XMajor:Public"], "false", StringComparison.OrdinalIgnoreCase);
 
     private async Task<(User? User, bool Admin)> ViewerAsync()
     {
@@ -48,38 +55,45 @@ public class XMajorController : ControllerBase
     public async Task<IActionResult> List([FromQuery] int days = 7)
     {
         var (user, admin) = await ViewerAsync();
-        if (user is null) return NotFound();
+        // signed out: the same list a free reader gets (recent coins hidden by the server, older ones open), no mutes (owner, 12-17)
+        var anon = user is null;
+        if (anon && !PublicOpen) return NotFound();
+        var uid = user?.Id ?? -1;
         var since = DateTime.UtcNow.AddDays(-Math.Clamp(days, 1, 14));
-        var all = await _db.XMajorDismissals.AsNoTracking().Where(d => d.UserId == user.Id || (d.UserId == 0 && d.Kind == "token")).ToListAsync();
-        var hidden = all.Where(d => d.UserId == user.Id && d.Kind == "account").Select(d => d.Handle).ToList();
+        var all = await _db.XMajorDismissals.AsNoTracking().Where(d => d.UserId == uid || (d.UserId == 0 && d.Kind == "token")).ToListAsync();
+        var hidden = all.Where(d => d.UserId == uid && d.Kind == "account").Select(d => d.Handle).ToList();
         var tokens = all.Where(d => d.Kind == "token").Select(d => d.Address).ToList();
         var pairs = all.Where(d => d.Kind == "pair").Select(d => d.Handle + "|" + d.Address).ToList();
         var rows = await _db.XMajorAlerts.AsNoTracking()
             .Where(a => a.At >= since && a.DeletedAt == null && !hidden.Contains(a.Who)
                 && (a.Address == null || !tokens.Contains(a.Address)) && !pairs.Contains(a.Who + "|" + (a.Address ?? "")))
             .OrderByDescending(a => a.At).Take(300).ToListAsync();
+        var full = !anon && IsFull(user!, admin);
+        var now = DateTime.UtcNow;
+        StartWarm(HttpContext.RequestServices.GetRequiredService<IServiceScopeFactory>(), _candles, _logger);
+        // current market caps for the performance numbers: fetched here, so a hidden alert's address never goes to the browser
+        var cur = await XMajorPrices.CurrentMcAsync(rows.Where(x => x.Mc > 0 && x.Address != "").Select(x => (x.Chain, x.Address)), _logger);
         return Ok(new
         {
             admin,
+            full,
+            anon,
             hidden,
-            mutes = await MyMutesAsync(user.Id),
-            alerts = rows.Select(a => new
-            {
-                a.Id, At = Utc(a.At), a.Who, a.WhoFollowers, a.Why, a.How, a.Type, a.Act, a.Verb, a.Target, a.Chain, a.Address, a.Symbol, a.Name, a.Mc, a.Liq,
-                a.Link, a.Checks, a.Text, a.TweetId, a.SubHandle, a.SubId, confluence = a.Confluence, card = a.CardJson, a.PeakMc, PeakAt = a.PeakAt is { } pa ? Utc(pa) : (DateTime?)null,
-                links = Links(a.Chain, a.Address),
-            }),
+            mutes = anon ? new List<object>() : await MyMutesAsync(uid, full),
+            alerts = rows.Select(x => XMajorShape.Shape(x, XMajorShape.IsHidden(Utc(x.At), full, now),
+                cur.TryGetValue((x.Chain, x.Address), out var c) ? c : null, now, Links, CachedPerf(x.Id, now))),
         });
     }
 
     // This user's own mutes (newest first), each coin with the symbol its alerts carried.
-    private async Task<object> MyMutesAsync(int userId)
+    private async Task<object> MyMutesAsync(int userId, bool full)
     {
         var mine = await _db.XMajorDismissals.AsNoTracking().Where(d => d.UserId == userId).OrderByDescending(d => d.At).ToListAsync();
         var addrs = mine.Where(d => d.Address != "").Select(d => d.Address).Distinct().ToList();
         var syms = addrs.Count == 0 ? new Dictionary<string, string?>() : (await _db.XMajorAlerts.AsNoTracking().Where(a => a.Address != null && addrs.Contains(a.Address))
-            .OrderByDescending(a => a.At).Select(a => new { a.Address, a.Symbol }).ToListAsync())
-            .GroupBy(a => a.Address!).ToDictionary(g => g.Key, g => g.Select(a => a.Symbol).FirstOrDefault(s => !string.IsNullOrEmpty(s)));
+            .OrderByDescending(a => a.At).Select(a => new { a.Address, a.Symbol, a.At }).ToListAsync())
+            // a reader without full access never gets the symbol of a coin whose alerts are still hidden from them
+            .GroupBy(a => a.Address!).ToDictionary(g => g.Key, g => full || !XMajorShape.IsHidden(Utc(g.Max(a => a.At)), false, DateTime.UtcNow) ? g.Select(a => a.Symbol).FirstOrDefault(s => !string.IsNullOrEmpty(s)) : null);
         return mine.Select(d => new { kind = d.Kind, handle = d.Handle, address = d.Address, symbol = syms.TryGetValue(d.Address, out var sy) ? sy : null }).ToList();
     }
 
@@ -87,9 +101,9 @@ public class XMajorController : ControllerBase
     [HttpGet("mutes")]
     public async Task<IActionResult> Mutes()
     {
-        var (user, _) = await ViewerAsync();
+        var (user, admin) = await ViewerAsync();
         if (user is null) return NotFound();
-        return Ok(new { mutes = await MyMutesAsync(user.Id) });
+        return Ok(new { mutes = await MyMutesAsync(user.Id, IsFull(user, admin)) });
     }
 
     // The same chart links the feed rows carry, so the reader's "open coins in" choice works on this tab too.
@@ -102,6 +116,202 @@ public class XMajorController : ControllerBase
             gmgn = chain == Chain.SOL ? $"https://gmgn.ai/sol/token/{ca}" : null,
             photon = chain == Chain.SOL ? $"https://photon-sol.tinyastro.io/en/lp/{ca}" : null,
         };
+    }
+
+    // ---- performance chart: the move since the alert, normalized (minutes since the alert, multiple of the price at the alert) ----
+    // Only normalized numbers leave here, so the same answer serves a hidden alert; the readers who may see absolute numbers also get
+    // the market cap at the alert (mc0) to turn a multiple into a cap. Source: pump.fun's candles through CandleClient (the local
+    // candle service) for the chains it serves; no other candle source is called. Where there are no candles (other chains, the source
+    // down or over its budget) the curve is drawn from the stored peak and the current cap and flagged approx.
+    // One truth per alert: when candles exist, the list, the numbers line and the chart all use the same candle-derived peak (highest
+    // high of the bars that start at or after the alert) and now (last close), relative to the price at the alert (the close of the last
+    // bar that ended before it). A background warm-up keeps those charts cached, so the list can use them and a chart opens at once.
+    internal static readonly ConcurrentDictionary<int, (DateTime Until, ChartOut Out)> ChartCache = new();
+    private static readonly SemaphoreSlim ChartGate = new(2);
+    private static readonly ConcurrentQueue<DateTime> ChartBudget = new();   // uncached candle fetches in the last 10 minutes
+    private const int ChartBudgetPer10Min = 40;
+    internal sealed record ChartOut(List<double[]> Points, bool Approx, string Res, double? PeakX, double? PeakMins, double? NowX, double? NowMins);
+
+    private static TimeSpan ChartTtl(TimeSpan age, bool approx) =>
+        approx ? TimeSpan.FromSeconds(45) : age < TimeSpan.FromHours(6) ? TimeSpan.FromMinutes(5) : age < TimeSpan.FromHours(26) ? TimeSpan.FromMinutes(15) : TimeSpan.FromHours(3);   // past 24 h the 24 h high is fixed; only "now" moves
+
+    // A candle-based chart kept for this alert (even a little stale: the warm-up refreshes it), as the numbers the list should show.
+    internal static (double PeakX, double? PeakMins, double? NowX)? CachedPerf(int id, DateTime now)
+    {
+        if (!ChartCache.TryGetValue(id, out var h) || h.Out.Approx || h.Out.PeakX is not { } p || now - h.Until > TimeSpan.FromHours(2)) return null;
+        return (p, h.Out.PeakMins, h.Out.NowX);
+    }
+
+    // GET api/manage/xmajor/{id}/chart
+    [HttpGet("{id:int}/chart")]
+    public async Task<IActionResult> Chart(int id)
+    {
+        var (user, admin) = await ViewerAsync();
+        if (user is null && !PublicOpen) return NotFound();
+        var a = await _db.XMajorAlerts.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.DeletedAt == null);
+        if (a is null || a.Mc <= 0) return NotFound();
+        var full = user is not null && IsFull(user, admin);
+        var now = DateTime.UtcNow;
+        var hidden = XMajorShape.IsHidden(Utc(a.At), full, now);
+        Response.Headers.CacheControl = "private, max-age=30";
+        StartWarm(HttpContext.RequestServices.GetRequiredService<IServiceScopeFactory>(), _candles, _logger);
+        var c = (await ChartFor(a, now, _candles, _logger, false))!;
+        return Ok(new
+        {
+            hidden, approx = c.Approx, res = c.Res, points = c.Points,
+            peakX = c.PeakX, peakMins = c.PeakMins, nowX = c.NowX, nowMins = c.NowMins,
+            mc0 = a.Mc,   // owner decision: the cap ruler is shown on hidden rows too (the list still hides the cap)
+        });
+    }
+
+    // The cached chart of an alert, or a fresh one. warm = background: no approximate curve, nothing when over the candle budget.
+    private static async Task<ChartOut?> ChartFor(XMajorAlert a, DateTime now, CandleClient candles, ILogger log, bool warm)
+    {
+        if (ChartCache.TryGetValue(a.Id, out var hit) && hit.Until >= now) return hit.Out;
+        var o = await BuildChartAsync(a, now, candles, log, warm);
+        if (o is null) return null;
+        ChartCache[a.Id] = (now + ChartTtl(now - Utc(a.At), o.Approx), o);
+        if (ChartCache.Count > 1500) foreach (var k in ChartCache.Where(x => x.Value.Until < now - TimeSpan.FromHours(3)).Select(x => x.Key).ToList()) ChartCache.TryRemove(k, out _);
+        return o;
+    }
+
+    // Background warm-up: every ~90 s the alerts of the last 48 h whose chart is missing or expired get one, newest first, gently
+    // (the shared 40-per-10-minutes budget and 2-at-a-time gate apply). Started by the first request, so it needs no registration.
+    private static int _warmStarted;
+    private static void StartWarm(IServiceScopeFactory scopes, CandleClient candles, ILogger log)
+    {
+        if (Interlocked.Exchange(ref _warmStarted, 1) == 1) return;
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(3));
+            while (true)
+            {
+                try
+                {
+                    using var scope = scopes.CreateScope();
+                    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                    var since = DateTime.UtcNow.AddDays(-8);   // every alert the tab lists, so older rows get their 24 h high from candles too
+                    var rows = await db.XMajorAlerts.AsNoTracking().Where(x => x.At >= since && x.DeletedAt == null && x.Mc > 0 && x.Address != "").OrderByDescending(x => x.At).Take(80).ToListAsync();
+                    foreach (var a in rows)
+                    {
+                        var now = DateTime.UtcNow;
+                        if (ChartCache.TryGetValue(a.Id, out var h) && h.Until >= now && !h.Out.Approx) continue;
+                        if (BudgetFull(now)) break;
+                        await ChartFor(a, now, candles, log, true);
+                        await Task.Delay(1500);
+                    }
+                }
+                catch (Exception ex) { log.LogDebug("xmajor chart warm-up: {Error}", ex.Message); }
+                await Task.Delay(TimeSpan.FromSeconds(90));
+            }
+        });
+    }
+
+    private static bool BudgetFull(DateTime now)
+    {
+        while (ChartBudget.TryPeek(out var t) && now - t > TimeSpan.FromMinutes(10)) ChartBudget.TryDequeue(out _);
+        return ChartBudget.Count >= ChartBudgetPer10Min;
+    }
+
+    private static async Task<ChartOut?> BuildChartAsync(XMajorAlert a, DateTime now, CandleClient candles, ILogger log, bool warm)
+    {
+        var at = Utc(a.At);
+        var chain = string.IsNullOrWhiteSpace(a.Chain) ? (Chain?)null : ChainInfo.FromAlias(a.Chain.Trim().ToLowerInvariant());
+        var served = chain is { } ch && CandleClient.IsServed(ChainInfo.NetworkIdOf(ch)) && a.Address != "";
+        if (served && BudgetFull(now)) { if (warm) return null; served = false; }   // gentle on the candle service: past the budget, the approximate curve
+        if (!served && warm) return null;
+        if (served)
+        {
+            try
+            {
+                ChartBudget.Enqueue(now);
+                var age = now - at;
+                var (res, step) = age.TotalHours <= 5 ? ("1m", 60) : age.TotalHours <= 24 ? ("5m", 300) : age.TotalDays <= 3 ? ("15m", 900) : ("1h", 3600);
+                var lead = LeadMins(age);   // candles from a little before the alert too, so the drawn line does not start on the alert
+                var pages = (int)Math.Min(5, Math.Ceiling((age.TotalSeconds + lead * 60 + 600) / step / 300.0));
+                await ChartGate.WaitAsync();
+                try
+                {
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+                    var startMs = new DateTimeOffset(at).ToUnixTimeMilliseconds() - step * 1000L - (long)(lead * 60_000);
+                    var got = await candles.FetchChartAsync(ChainInfo.NetworkIdOf(chain!.Value), a.Address, startMs, new DateTimeOffset(now).ToUnixTimeMilliseconds(), res, pages, cts.Token);
+                    if (got is { Bars.Count: > 1 } && FromBars(at, now, got.Bars, step, res, lead) is { } o) return o;
+                }
+                finally { ChartGate.Release(); }
+            }
+            catch (Exception ex) { log.LogDebug("xmajor chart {Id}: {Error}", a.Id, ex.Message); }
+            if (warm) return null;
+        }
+        return await ApproxAsync(a, at, now, log);
+    }
+
+    // Candles -> normalized curve. Price at the alert = close of the last bar that ended at or before it, else the open of the bar that
+    // contains it, else the open of the first bar. The curve and the peak only use bars that start at or after the alert, so a wick
+    // from before it can never count. Peak = highest high; now = last close; both against that one price.
+    // The lead-in before the alert: about 12% of the time since it, at least 10 minutes and at most 12 hours.
+    internal static double LeadMins(TimeSpan age) => Math.Clamp(age.TotalMinutes * 0.12, 10, 720);
+
+    internal static ChartOut? FromBars(DateTime at, DateTime now, List<ChartBar> bars, int step, string res, double leadMin = 0)
+    {
+        bars = bars.OrderBy(b => b.T).ToList();
+        var atS = new DateTimeOffset(at).ToUnixTimeSeconds();
+        double basePx;
+        var before = bars.LastOrDefault(b => b.T + step <= atS);
+        var within = bars.FirstOrDefault(b => b.T <= atS && atS < b.T + step);
+        if (before is not null) basePx = before.C;
+        else if (within is not null) basePx = within.O;
+        else if (bars.FirstOrDefault(b => b.T >= atS) is { } nx) basePx = nx.O;
+        else return null;
+        if (basePx <= 0) return null;
+        var after = bars.Where(b => b.T >= atS).ToList();
+        if (after.Count == 0) return null;
+        var pts = new List<double[]> { new[] { 0d, 1d } };
+        // before the alert: closes of the bars that ended before it, against the same price (negative minutes). They never feed the peak or now.
+        if (leadMin > 0)
+        {
+            // where the lead-in starts: the close of the last bar that ended by then, carried forward (a coin that trades rarely has no bar in it)
+            if (bars.LastOrDefault(b => b.T + step <= atS - leadMin * 60) is { } first)
+                pts.Add(new[] { -Math.Round(leadMin, 1), Math.Round(first.C / basePx, 3) });
+            foreach (var b in bars.Where(b => b.T + step <= atS && b.T + step > atS - leadMin * 60))
+                pts.Add(new[] { Math.Round((b.T + step - atS) / 60.0, 1), Math.Round(b.C / basePx, 3) });
+        }
+        double peakX = 0, peakMins = 0;
+        var spanMin = Math.Max(1, (now - at).TotalMinutes);
+        foreach (var b in after)
+        {
+            var lo = (b.T - atS) / 60.0;
+            if (lo < 24 * 60 && b.H / basePx > peakX) { peakX = b.H / basePx; peakMins = Math.Max(1, lo + step / 120.0); }   // the peak is the highest in the 24 h after the alert (owner, 12-17)   // the middle of the bar: its high came somewhere in it
+            pts.Add(new[] { Math.Round(Math.Min(spanMin, Math.Max(0.5, lo + step / 60.0)), 1), Math.Round(b.C / basePx, 3) });
+        }
+        var nowX = after[^1].C / basePx;
+        if (nowX > peakX && spanMin <= 24 * 60) { peakX = nowX; peakMins = pts[^1][0]; }
+        // no trade since the last bar: the price is still its close, so the line runs on to now
+        if (pts[^1][0] < Math.Round(spanMin, 1) - step / 60.0) pts.Add(new[] { Math.Round(spanMin, 1), Math.Round(nowX, 3) });
+        if (peakX < 1) { peakX = 1; peakMins = 0; }   // never above the alert price: peak is the alert itself
+        var peakPt = new[] { Math.Round(Math.Min(spanMin, peakMins), 1), Math.Round(peakX, 3) };
+        if (peakX > 1) pts.Add(peakPt);   // the drawn line passes through the peak, so its label is the peak line's number
+        pts = pts.GroupBy(p => p[0]).Select(g => g.OrderByDescending(p => p[1]).First()).OrderBy(p => p[0]).ToList();
+        if (pts.Count < 3) return null;
+        if (pts.Count > 180)
+        {
+            var n = (int)Math.Ceiling(pts.Count / 170.0);
+            var hi = pts.IndexOf(pts.MaxBy(p => p[1])!);
+            pts = pts.Where((p, i) => i % n == 0 || i == hi || i == pts.Count - 1).ToList();
+        }
+        return new ChartOut(pts, false, res, XMajorShape.R2(peakX), Math.Round(peakMins), XMajorShape.R2(nowX), Math.Round(pts[^1][0]));
+    }
+
+    private static async Task<ChartOut> ApproxAsync(XMajorAlert a, DateTime at, DateTime now, ILogger log)
+    {
+        var cur = (await XMajorPrices.CurrentMcAsync(new[] { (a.Chain, a.Address) }, log)).TryGetValue((a.Chain, a.Address), out var c) ? c : (double?)null;
+        var perf = XMajorShape.Perf(a, cur, now);
+        var ageMin = Math.Max(1, (now - at).TotalMinutes);
+        var pts = new List<double[]> { new[] { 0d, 1d } };
+        var peakX = perf["peakX"] as double?; var peakMins = perf["peakMins"] as double?; var nowX = perf["nowX"] as double?;
+        if (peakX is > 1 && peakMins is { } pm && pm < ageMin - 1) pts.Add(new[] { Math.Max(1, pm), peakX.Value });
+        if (nowX is { } nx) pts.Add(new[] { Math.Round(ageMin, 1), nx });
+        else if (peakX is > 1 && pts.Count == 1) pts.Add(new[] { Math.Round(ageMin, 1), peakX.Value });
+        return new ChartOut(pts, true, "", peakX, peakMins, nowX, nowX is null ? null : Math.Round(ageMin));
     }
 
     private static DateTime Utc(DateTime d) => DateTime.SpecifyKind(d, DateTimeKind.Utc);   // SQLite hands dates back without their kind
