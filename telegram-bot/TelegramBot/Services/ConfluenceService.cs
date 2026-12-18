@@ -224,6 +224,7 @@ public class ConfluenceService : BackgroundService
         }
 
         if (!_tuner.Counts(evt.Platform, evt.Trader)) return;
+        if (TraderStudyRoster.Contains(evt.Platform, evt.Trader)) return;   // traders in the study are invisible to users, TRENDING included
 
         if (window == null)
         {

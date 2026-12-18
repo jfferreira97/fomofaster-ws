@@ -677,6 +677,14 @@ public class ManageController : ControllerBase
             // Tracked or not, our account follows them (a no-op when it already does): a tracked trader the account dropped
             // would otherwise stay silent with nothing to show for it.
             var follow = await _sidecarFollow.FollowAsync(item.Platform, tracked?.Handle ?? handle, ct);
+            if (tracked != null && tracked.Study is TraderStudyStates.Study or TraderStudyStates.Dismissed)
+            {
+                // held by the trader study (hidden): for this user it is a new trader; following takes it out of the study and announces it
+                await _traderService.FollowTraderAsync(user.Id, tracked.Id);
+                accepted.Add((tracked.Handle, item.Platform));
+                results.Add(new { index = i, handle = tracked.Handle, ok = true, code = "added", message = (string?)null });
+                continue;
+            }
             if (tracked != null)
             {
                 await _traderService.FollowTraderAsync(user.Id, tracked.Id);

@@ -105,6 +105,10 @@ public class AppDbContext : DbContext
             entity.Property(e => e.Category).HasMaxLength(20);
             // Backs the per-alert "who follows this trader's category" lookup's join side.
             entity.HasIndex(e => e.Category);
+            entity.Property(e => e.Study).HasMaxLength(10);
+            entity.Property(e => e.StudyNote).HasMaxLength(1000);
+            // Traders in the study (or dismissed by it) do not exist for anything users see; see Trader.Study.
+            entity.HasQueryFilter(e => e.Study == null || e.Study == TraderStudyStates.Passed || e.Study == TraderStudyStates.User);
         });
 
         modelBuilder.Entity<CallOutcome>(entity =>

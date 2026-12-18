@@ -313,6 +313,33 @@ public partial class DashboardController : ControllerBase
         });
     }
 
+    // The trader study: who is in it, who passed or was dismissed, and both numbers for each (A = entry 2 s after the first buy,
+    // B = entry 2 s after the callout, live 1-second replays only).
+    [HttpGet("study")]
+    public async Task<IActionResult> GetStudy([FromServices] TraderStudyService study, CancellationToken ct)
+    {
+        var view = await study.ViewAsync(ct);
+        return Ok(new
+        {
+            inStudy = view.Count(v => v.State == TraderStudyStates.Study),
+            passed = view.Count(v => v.State == TraderStudyStates.Passed),
+            dismissed = view.Count(v => v.State == TraderStudyStates.Dismissed),
+            addedByUsers = view.Count(v => v.State == TraderStudyStates.User),
+            minCalls = TraderStudyService.MinCalls,
+            minDays = TraderStudyService.MinDays,
+            study.Filling, study.LastFill, study.LastEvaluate,
+            traders = view,
+        });
+    }
+
+    [HttpPost("study/fill")]
+    public IActionResult FillStudy([FromServices] TraderStudyService study)
+    {
+        if (study.Filling) return Ok(new { started = false, reason = "already running" });
+        _ = Task.Run(async () => { try { await study.FillAsync(CancellationToken.None); } catch { /* logged inside */ } });
+        return Ok(new { started = true });
+    }
+
     [HttpGet("monitor")]
     public async Task<IActionResult> GetMonitor()
     {

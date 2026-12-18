@@ -52,7 +52,9 @@ public class TraderService : ITraderService
 
     public async Task<Trader?> GetTraderByHandleIgnoreCaseAsync(string handle, Platform platform = Platform.Fomo)
     {
-        return await _dbContext.Traders.FirstOrDefaultAsync(t => t.Handle.ToLower() == handle.ToLower() && t.Platform == platform);
+        // Sees traders the study holds too (see Trader.Study): a live event must never create a second row for one, and a user adding or
+        // following one by handle takes it out of the study (FollowTraderAsync).
+        return await _dbContext.Traders.IgnoreQueryFilters().FirstOrDefaultAsync(t => t.Handle.ToLower() == handle.ToLower() && t.Platform == platform);
     }
 
     public async Task<Trader?> GetTraderByIdAsync(int traderId)
@@ -246,7 +248,7 @@ public class TraderService : ITraderService
         return new BulkRegisterResult(added, updated);
     }
 
-    private async Task BroadcastNewTraderMessageAsync(Trader trader, HashSet<int> requesterIds)
+    internal async Task BroadcastNewTraderMessageAsync(Trader trader, HashSet<int> requesterIds)
     {
         if (_botClient == null)
             return;
@@ -343,6 +345,8 @@ Use /settings to manage auto-follow and notification preferences.";
     // action overrides a past explicit unfollow by design.
     public async Task<bool> FollowTraderAsync(int userId, int traderId)
     {
+        await LeaveStudyAsync(traderId, userId);
+
         var existing = await _dbContext.UserTraders
             .FirstOrDefaultAsync(ut => ut.UserId == userId && ut.TraderId == traderId);
 
@@ -367,6 +371,41 @@ Use /settings to manage auto-follow and notification preferences.";
 
         _logger.LogInformation("User {UserId} now following trader {TraderId}", userId, traderId);
         return true;
+    }
+
+    // A user following a trader the study holds (in study, or dismissed by it) is a user adding them: they leave the study for good and
+    // become an ordinary trader, announced like any new one. A dismissed one was unfollowed by our pump.fun account, which follows them again.
+    private async Task LeaveStudyAsync(int traderId, int userId)
+    {
+        var t = await _dbContext.Traders.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == traderId);
+        if (t == null || t.Study is not (TraderStudyStates.Study or TraderStudyStates.Dismissed)) return;
+        var was = t.Study;
+        t.Study = TraderStudyStates.User;
+        t.StudyEndedAt = DateTime.UtcNow;
+        var note = $"{t.StudyNote} | {was} -> added by user {userId} {DateTime.UtcNow:yyyy-MM-dd HH:mm}";
+        t.StudyNote = note.Length > 1000 ? note[^1000..] : note;
+        await _dbContext.SaveChangesAsync();
+        TraderStudyRoster.Remove(t.Platform, t.Handle);
+        _logger.LogInformation("Trader study: {Handle} ({Platform}) leaves the study ({Was}): user {UserId} follows them", t.Handle, t.Platform, was, userId);
+
+        var (handle, platform, id) = (t.Handle, t.Platform, t.Id);
+        var refollow = was == TraderStudyStates.Dismissed;
+        var scopes = _serviceProvider.GetRequiredService<IServiceScopeFactory>();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var scope = scopes.CreateScope();
+                if (refollow) await scope.ServiceProvider.GetRequiredService<SidecarFollowClient>().FollowAsync(platform, handle, CancellationToken.None);
+                var svc = (TraderService)scope.ServiceProvider.GetRequiredService<ITraderService>();
+                var trader = await svc.GetTraderByIdAsync(id);
+                if (trader != null) await svc.BroadcastNewTraderMessageAsync(trader, new HashSet<int> { userId });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "New-trader announcement failed for trader {TraderId} (left the study)", id);
+            }
+        });
     }
 
     public async Task<bool> FollowTraderByHandleAsync(int userId, string handle, Platform platform = Platform.Fomo)

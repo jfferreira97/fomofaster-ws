@@ -833,6 +833,20 @@ namespace TelegramBot.Migrations
                     b.Property<string>("PumpUserId")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Study")
+                        .HasMaxLength(10)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("StudyEndedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("StudyNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("StudyStartedAt")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Wallet")
                         .HasColumnType("TEXT");
 
