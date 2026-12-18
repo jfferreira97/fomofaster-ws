@@ -115,7 +115,8 @@ public class TraderCategorizerService : BackgroundService
         db.Database.SetCommandTimeout(300);
 
         SetStatus(s => s with { Phase = "collecting posts" });
-        var traders = await db.Traders.AsNoTracking().ToListAsync(ct);
+        // every trader's posts are collected and replayed, the trader study's (hidden) ones included; only the rating leaves those out
+        var traders = await db.Traders.IgnoreQueryFilters().AsNoTracking().ToListAsync(ct);
         var traderIds = traders.GroupBy(t => (t.Platform, t.Handle.ToLowerInvariant())).ToDictionary(g => g.Key, g => g.First().Id);
         var feed = await LoadFeedAsync(db, since, ct);
         var added = await CollectAsync(db, feed, traderIds, ct);
@@ -136,6 +137,15 @@ public class TraderCategorizerService : BackgroundService
         replayed += replayedBuys;
         noData += noDataBuys;
 
+        // the trader study passes or dismisses its traders on what was just replayed; one who passes is an ordinary trader from here,
+        // so the rating below already places them. Study and dismissed traders are not rated (the query filter leaves them out).
+        SetStatus(s => s with { Phase = "trader study", Done = 0, Total = 0 });
+        var studyResult = "";
+        try { studyResult = "; study: " + await _services.GetRequiredService<TraderStudyService>().EvaluateAsync(db, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { _logger.LogError(ex, "Trader study evaluation failed"); studyResult = "; study failed"; }
+        db.ChangeTracker.Clear();
+        traders = await db.Traders.AsNoTracking().ToListAsync(ct);
+
         SetStatus(s => s with { Phase = "rating", Done = 0, Total = 0 });
         var (rated, moved) = await RateAsync(db, feed, traders, traderIds, own, started, ct);
         var categoryFollowsAdded = await scope.ServiceProvider.GetRequiredService<ITraderService>().SyncCategoryFollowsAsync();
@@ -143,7 +153,7 @@ public class TraderCategorizerService : BackgroundService
         await db.CallOutcomes.Where(c => c.CalledAt < started.AddDays(-60)).ExecuteDeleteAsync(ct);
         await db.EntryCaptures.Where(c => c.CapturedAt < started.AddDays(-60)).ExecuteDeleteAsync(ct);
 
-        var result = $"{added} new posts, {replayed} replayed ({noData} without price data), {rated} traders rated, {moved} changed category, {categoryFollowsAdded} follows added from followed categories, {(DateTime.UtcNow - started).TotalMinutes:0} min";
+        var result = $"{added} new posts, {replayed} replayed ({noData} without price data), {rated} traders rated, {moved} changed category, {categoryFollowsAdded} follows added from followed categories, {(DateTime.UtcNow - started).TotalMinutes:0} min{studyResult}";
         _logger.LogInformation("Trader categorizer: {Result}", result);
         return result;
     }
@@ -161,6 +171,7 @@ public class TraderCategorizerService : BackgroundService
         public double? Price { get; set; }
         public double? MarketCap { get; set; }
         public double? Usd { get; set; }
+        public string? Plat { get; set; }
     }
 
     private record Post(Platform Platform, string Handle, string Kind, int Net, string Token, string? Ticker, DateTime At, double? Price, double? Mcap, double? Usd);
@@ -181,7 +192,7 @@ public class TraderCategorizerService : BackgroundService
                    coalesce(json_extract(RawJson,'$.createdAt'), CreatedAt) as At,
                    case when Type = 'thesis' then cast(json_extract(RawJson,'$.comment.priceUsdAtCreation') as real) else cast(Price as real) end as Price,
                    case when Type = 'thesis' then cast(json_extract(RawJson,'$.comment.marketCapAtCreation') as real) else cast(MarketCap as real) end as MarketCap,
-                   cast(UsdAmount as real) as Usd
+                   cast(UsdAmount as real) as Usd, 'Fomo' as Plat
             from WsEvents
             where Type in ('thesis','swap_buy','swap_sell') and ReceivedAt >= {since}").ToListAsync(ct);
         var pump = await db.Database.SqlQuery<FeedRow>($@"
@@ -189,17 +200,30 @@ public class TraderCategorizerService : BackgroundService
                    coalesce(json_extract(RawJson,'$.createdAt'), CreatedAt) as At,
                    cast(json_extract(RawJson,'$.callout.calloutPrice') as real) as Price,
                    cast(coalesce(json_extract(RawJson,'$.callout.calledOutAtMcap'), json_extract(RawJson,'$.marketCap')) as real) as MarketCap,
-                   null as Usd
+                   null as Usd, 'Pump' as Plat
             from PumpEvents
             where Kind = 'callout' and json_extract(RawJson,'$.callout.quotedCalloutId') is null and ReceivedAt >= {since}").ToListAsync(ct);
+        // first buys of traders in the trader study that have a live capture (EntryCaptureTrigger.WatchStudyBuy, key pb: + the tx):
+        // the study's metric A. Only captured ones, so each costs one replay and has its 1-second entry.
+        var pumpBuys = await db.Database.SqlQuery<FeedRow>($@"
+            select p.ActorHandle as Handle, 'swap_buy' as Type, p.CoinMint as TokenAddress, p.ChainId as NetworkId, p.Symbol as Ticker,
+                   coalesce(json_extract(p.RawJson,'$.createdAt'), p.CreatedAt) as At,
+                   cast(json_extract(p.RawJson,'$.trade.priceUsd') as real) as Price,
+                   null as MarketCap,
+                   cast(json_extract(p.RawJson,'$.trade.amountUsd') as real) as Usd, 'Pump' as Plat
+            from EntryCaptures e
+            cross join PumpEvents p on p.ExternalId >= substr(e.Key, 4) and p.ExternalId < substr(e.Key, 4) || '~'
+            where e.Key like 'pb:%' and +p.Kind = 'trade' and +p.ReceivedAt >= {since}").ToListAsync(ct);
+        // (driven from the few pb: captures through the ExternalId index: the key holds the tx's first 61 characters, and '~' sorts
+        // after every base58 one. The unary + keeps SQLite off the Kind index, which made this a scan of every trade per capture.)
 
         var feed = new Feed();
-        foreach (var r in fomo.Concat(pump))
+        foreach (var r in fomo.Concat(pump).Concat(pumpBuys))
         {
             if (string.IsNullOrEmpty(r.Handle) || string.IsNullOrEmpty(r.TokenAddress) || r.NetworkId is not int net) continue;
             if (!DateTime.TryParse(r.At, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at) || at < since) continue;
             var kind = r.Type switch { "swap_buy" => "buy", "swap_sell" => "sell", _ => r.Type };
-            var platform = kind == "callout" ? Platform.Pump : Platform.Fomo;
+            var platform = r.Plat == "Pump" ? Platform.Pump : Platform.Fomo;
             feed.Posts.Add(new Post(platform, r.Handle, kind, net, r.TokenAddress, r.Ticker, at, r.Price > 0 ? r.Price : null, r.MarketCap > 0 ? r.MarketCap : null, r.Usd));
         }
         feed.Posts.Sort((a, b) => a.At.CompareTo(b.At));
@@ -528,7 +552,7 @@ public class TraderCategorizerService : BackgroundService
         var rows = await db.Database.SqlQuery<FeedRow>($@"
             select UserHandle as Handle, Type, TokenAddress, NetworkId, Ticker,
                    coalesce(json_extract(RawJson,'$.createdAt'), CreatedAt) as At,
-                   cast(Price as real) as Price, null as MarketCap, cast(UsdAmount as real) as Usd
+                   cast(Price as real) as Price, null as MarketCap, cast(UsdAmount as real) as Usd, 'Fomo' as Plat
             from WsEvents
             where Type in ('swap_buy','swap_sell') and ReceivedAt >= {since}").ToListAsync(ct);
 

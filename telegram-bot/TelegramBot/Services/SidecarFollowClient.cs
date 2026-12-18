@@ -71,16 +71,21 @@ public class SidecarFollowClient
         }
     }
 
-    public async Task<SidecarFollowResult> FollowAsync(Platform platform, string handle, CancellationToken ct)
+    public Task<SidecarFollowResult> FollowAsync(Platform platform, string handle, CancellationToken ct) => SendAsync(platform, handle, "follow", ct);
+
+    // The trader study drops a trader it dismissed (nobody else asks our accounts to unfollow).
+    public Task<SidecarFollowResult> UnfollowAsync(Platform platform, string handle, CancellationToken ct) => SendAsync(platform, handle, "unfollow", ct);
+
+    private async Task<SidecarFollowResult> SendAsync(Platform platform, string handle, string route, CancellationToken ct)
     {
         try
         {
             var http = _httpFactory.CreateClient(HttpClientName);
             http.Timeout = TimeSpan.FromSeconds(45);   // follows queue one at a time in the sidecar, 1.5 s apart
-            using var res = await http.PostAsJsonAsync($"{BaseUrl(platform)}/follow", new { handle }, ct);
+            using var res = await http.PostAsJsonAsync($"{BaseUrl(platform)}/{route}", new { handle }, ct);
             var body = await res.Content.ReadFromJsonAsync<SidecarFollowResult>(cancellationToken: ct);
             var result = body ?? new SidecarFollowResult(false, "error", null, null, $"HTTP {(int)res.StatusCode}");
-            _logger.LogInformation("Sidecar follow {Platform} {Handle}: {Code} {Message}", platform, handle, result.Code, result.Message);
+            _logger.LogInformation("Sidecar {Route} {Platform} {Handle}: {Code} {Message}", route, platform, handle, result.Code, result.Message);
             return result;
         }
         catch (HttpRequestException ex)

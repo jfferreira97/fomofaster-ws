@@ -32,4 +32,22 @@ public class Trader
     public double? OwnRealizedUsd { get; set; }
     public int? OwnClosedPositions { get; set; }
     public DateTime? OwnPnlSince { get; set; }   // first day counted: FomoRealizedPnlStartDate or FirstSeenAt, whichever is later
+
+    // Trader study (TraderStudyService): null = an ordinary trader. "study" = picked by the study, followed by our pump.fun account and
+    // measured (entry 2 s after their first buy and 2 s after their callout), but hidden from users: no alerts, lists, categories or
+    // trending. "dismissed" = the study found no edge from +2 s, unfollowed and still hidden (kept so it is never picked again).
+    // "passed" = the study promoted them; "user" = a user added or followed them while in study or dismissed. Both of those are ordinary.
+    // The hiding is a global query filter (AppDbContext); the study, the categorizer and handle lookups use IgnoreQueryFilters.
+    public string? Study { get; set; }
+    public DateTime? StudyStartedAt { get; set; }
+    public DateTime? StudyEndedAt { get; set; }
+    public string? StudyNote { get; set; }   // why picked, then the A/B numbers behind the decision
+}
+
+public static class TraderStudyStates
+{
+    public const string Study = "study";
+    public const string Dismissed = "dismissed";
+    public const string Passed = "passed";
+    public const string User = "user";
 }

@@ -62,6 +62,8 @@ builder.Services.AddHttpClient(PumpProfileClient.HttpClientName).RemoveAllLogger
 builder.Services.AddHttpClient(CandleClient.HttpClientName).RemoveAllLoggers(); // a backfill is tens of thousands of requests; per-request logs would bury everything else
 builder.Services.AddSingleton<TraderCategorizerService>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<TraderCategorizerService>()); // re-rates and re-categorizes traders daily from replayed calls
+builder.Services.AddSingleton<TraderStudyService>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<TraderStudyService>()); // studies pump.fun traders we do not track (hidden) and promotes the ones a follower could profit from
 // Background polling service(s). Normally just the one, against the primary bot token.
 // During the GROUPCHAT relaunch migration, a second instance also runs against the
 // deprecated (old) bot token so existing users aren't cut off mid-transition — both

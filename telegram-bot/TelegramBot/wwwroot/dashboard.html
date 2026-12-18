@@ -710,6 +710,20 @@
             .pipe-wrap { padding: 8px; background: transparent; border: 0; }
             table.m-stack td .pipe-note { margin-top: 3px; }
         }
+        /* Trader study tab */
+        .st-meta { display: grid; gap: 4px; margin: 14px 0 6px; font-size: var(--fs-sm); color: var(--text-2); line-height: 1.5; }
+        .st-meta b { color: var(--text); }
+        .st-m { display: grid; gap: 3px; min-width: 150px; }
+        .st-m .top { display: flex; align-items: baseline; gap: 8px; }
+        .st-m .n { font-weight: 700; font-variant-numeric: tabular-nums; }
+        .st-bar { height: 5px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
+        .st-bar > i { display: block; height: 100%; border-radius: 3px; background: var(--accent-2); }
+        .st-bar.done > i { background: var(--text-2); }
+        .st-m .ev.pos { color: var(--green); font-weight: 700; }
+        .st-m .ev.neg { color: var(--red); font-weight: 700; }
+        .st-m .sub { font-size: 12px; color: var(--text-3); }
+        .st-note { font-size: 12px; color: var(--text-3); max-width: 420px; line-height: 1.45; }
+        .st-note b { color: var(--text-2); font-weight: 600; }
     </style>
 </head>
 <body>
@@ -743,6 +757,7 @@
             <button type="button" class="tab" role="tab" data-tab="website" onclick="switchTab('website')">Website</button>
             <span class="tab-sep" aria-hidden="true"></span>
             <button type="button" class="tab" role="tab" data-tab="categories" onclick="switchTab('categories')">Categories</button>
+            <button type="button" class="tab" role="tab" data-tab="study" onclick="switchTab('study')">Study</button>
             <button type="button" class="tab" role="tab" data-tab="accumulation" onclick="switchTab('accumulation')">Accumulation</button>
             <button type="button" class="tab" role="tab" data-tab="settings" onclick="switchTab('settings')">Add traders</button>
             <span class="tab-sep" aria-hidden="true"></span>
@@ -906,6 +921,37 @@
                 <div class="cb-status" id="cbStatus"></div>
             </div>
             <div class="cb-board" id="cbBoard"><div class="loading">Loading...</div></div>
+        </div>
+
+        <div id="study-tab" class="tab-content">
+            <div class="chat-area" style="overflow-y: auto;">
+                <div class="settings-container">
+                    <div class="settings-section">
+                        <div class="section-head">
+                            <div class="settings-section-title">Trader study</div>
+                            <span class="meta" id="stUpdated"></span>
+                            <button onclick="loadStudy()" class="btn btn-secondary btn-sm">Refresh</button>
+                        </div>
+                        <div class="rev-hero" id="stTiles"></div>
+                        <div class="st-meta" id="stMeta"></div>
+                        <table id="studyTable" class="m-stack">
+                            <thead>
+                                <tr>
+                                    <th>Trader</th>
+                                    <th>State</th>
+                                    <th title="A follower who buys 2 s after the trader's first buy of a coin, replayed on live 1-second data">A · 2 s after first buy</th>
+                                    <th title="A follower who buys 2 s after the trader's callout, replayed on live 1-second data">B · 2 s after callout</th>
+                                    <th class="r" title="Calls collected, waiting for their 24 h to finish before the daily replay">Waiting</th>
+                                    <th>Last seen</th>
+                                    <th>Why</th>
+                                </tr>
+                            </thead>
+                            <tbody id="studyTableBody"><tr><td colspan="7" class="muted">Loading…</td></tr></tbody>
+                        </table>
+                        <div class="hint" style="margin-top:12px;">Hidden from users the whole time: no alerts, lists, categories or trending. A call counts once its 24 h are over and the daily re-rate has replayed it on live 1-second trades (follower in 2 s after the trader). The best of the four exits per metric is shown, with the jump: how far the price ran in those 2 s. A metric gives a verdict only with 15+ live calls spread over 4+ different days. <b>Passes</b> when one makes 5%+ per call (and stays positive after shrinking for small samples) and neither is clearly losing. <b>Dismissed</b> when every metric with a verdict is at or below zero, after 21 days without one, or after 5 days with nothing at all; a dismissed trader can be picked again after 30 days, counting from zero. A user adding one takes it out of the study at once.</div>
+                    </div>
+                </div>
+            </div>
         </div>
 
         <!-- Payments Tab -->
@@ -1989,6 +2035,8 @@
                 loadConfig();
             } else if (tabName === 'categories') {
                 loadCategoryBoard();
+            } else if (tabName === 'study') {
+                loadStudy();
             }
         }
 
@@ -2311,6 +2359,71 @@
         let paymentsData = [];
 
         // ---- Referrals tab ----
+        // ---------- Trader study ----------
+        function stEsc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+        function stAgo(iso) {
+            if (!iso) return '—';
+            const s = Math.max(0, (Date.now() - Date.parse(iso.endsWith('Z') ? iso : iso + 'Z')) / 1000);
+            if (s < 90) return Math.round(s) + ' s ago';
+            if (s < 5400) return Math.round(s / 60) + ' min ago';
+            if (s < 172800) return Math.round(s / 3600) + ' h ago';
+            return Math.round(s / 86400) + ' d ago';
+        }
+        function stMetric(m, min, live) {
+            const n = m.n || 0, pct = Math.min(100, Math.round(100 * n / min));
+            const ev = m.best == null ? '' : '<span class="ev ' + (m.best >= 0 ? 'pos' : 'neg') + '" title="shrunk for the sample: ' + (m.shrunk * 100).toFixed(1) + '%">' + (m.best >= 0 ? '+' : '') + (m.best * 100).toFixed(0) + '%/call</span> <span class="sub">' + stEsc(m.bestWindow) + ' exit</span>';
+            const bits = [];
+            if (n > 0) bits.push((m.days || 0) + '/' + (window.__stMinDays || 4) + ' days');
+            if (m.jumpMed != null) bits.push('jump ' + (m.jumpMed * 100).toFixed(0) + '%');
+            if (m.hit2x != null && n > 0) bits.push('2x ' + Math.round(m.hit2x * 100) + '%');
+            bits.push(live);
+            return '<div class="st-m"><div class="top"><span class="n">' + n + '/' + min + '</span>' + ev + '</div>'
+                + '<div class="st-bar' + (n >= min ? ' done' : '') + '"><i style="width:' + pct + '%"></i></div>'
+                + '<div class="sub">' + bits.map(stEsc).join(' · ') + '</div></div>';
+        }
+        const stBadge = { study: ['badge-blue', 'In study'], passed: ['badge-green', 'Passed'], dismissed: ['badge-red', 'Dismissed'], user: ['badge-amber', 'Added by a user'] };
+        async function loadStudy() {
+            try {
+                const res = await fetch('/api/dashboard/study');
+                const d = await res.json();
+                const min = d.minCalls || 15; window.__stMinDays = d.minDays || 4;
+                document.getElementById('stTiles').innerHTML = [
+                    ['In study', d.inStudy, 'up to 150 at once, 30 new a day'],
+                    ['Passed', d.passed, 'now ordinary traders'],
+                    ['Dismissed', d.dismissed, 'unfollowed; can be picked again after 30 days'],
+                    ['Added by users', d.addedByUsers, 'left the study early'],
+                ].map(([k, v, s]) => '<div class="rev-tile"><div class="k">' + k + '</div><div class="v' + (k === 'Passed' && v > 0 ? ' green' : '') + '">' + (v ?? 0) + '</div><div class="s">' + s + '</div></div>').join('');
+                document.getElementById('stMeta').innerHTML =
+                    '<div><b>Last pick:</b> ' + stEsc(d.filling ? 'running now…' : (d.lastFill || 'none yet (daily)')) + '</div>'
+                    + '<div><b>Last verdicts:</b> ' + stEsc(d.lastEvaluate || 'none yet (runs inside the daily re-rate)') + '</div>';
+                const rows = d.traders || [];
+                const tbody = document.getElementById('studyTableBody');
+                if (!rows.length) { tbody.innerHTML = '<tr><td colspan="7" class="muted">Nobody in the study yet.</td></tr>'; return; }
+                const order = { study: 0, passed: 1, user: 2, dismissed: 3 };
+                rows.sort((a, b) => (order[a.state] ?? 9) - (order[b.state] ?? 9) || ((b.callout.n + b.firstBuy.n) - (a.callout.n + a.firstBuy.n)));
+                tbody.innerHTML = rows.map(t => {
+                    const started = Date.parse(t.startedAt.endsWith('Z') ? t.startedAt : t.startedAt + 'Z');
+                    const day = Math.floor((Date.now() - started) / 86400000) + 1;
+                    const when = t.state === 'study' ? 'day ' + day + ' of 21' : (t.endedAt ? 'ended ' + stEsc(t.endedAt.slice(0, 10)) + ', after ' + Math.max(1, Math.round((Date.parse(t.endedAt + (t.endedAt.endsWith('Z') ? '' : 'Z')) - started) / 86400000)) + ' d' : '');
+                    const [cls, label] = stBadge[t.state] || ['badge-gray', t.state || '?'];
+                    const note = (t.note || '').split(' | ').map(stEsc).map(x => x.replace(/^(picked|passed|dismissed|study -&gt; added|dismissed -&gt; added)/, '<b>$1</b>')).join('<br>');
+                    return '<tr>'
+                        + '<td class="m-lead"><a href="https://pump.fun/profile/' + encodeURIComponent(t.handle) + '" target="_blank" rel="noopener">' + stEsc(t.handle) + '</a><div class="muted" style="font-size:12px;font-weight:400;">' + when + '</div></td>'
+                        + '<td data-label="State"><span class="badge ' + cls + '">' + label + '</span></td>'
+                        + '<td class="m-wide" data-label="A · first buy">' + stMetric(t.firstBuy, min, t.buysCaptured + ' buys captured of ' + t.liveTrades + ' trades') + '</td>'
+                        + '<td class="m-wide" data-label="B · callout">' + stMetric(t.callout, min, t.liveCallouts + ' callouts seen') + '</td>'
+                        + '<td class="r" data-label="Waiting">' + (t.pending || 0) + '</td>'
+                        + '<td class="nw" data-label="Last seen">' + stAgo(t.lastEventAt) + '</td>'
+                        + '<td class="m-wide" data-label="Why"><div class="st-note">' + note + '</div></td>'
+                        + '</tr>';
+                }).join('');
+                document.getElementById('stUpdated').textContent = 'updated ' + new Date().toLocaleTimeString();
+            } catch (e) {
+                document.getElementById('studyTableBody').innerHTML = '<tr><td colspan="7" class="muted">Could not load: ' + stEsc(e.message) + '</td></tr>';
+            }
+        }
+        setInterval(() => { const t = document.getElementById('study-tab'); if (t && t.classList.contains('active') && !document.hidden) loadStudy(); }, 60000);
+
         function refEsc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
         const solFmt = n => { const v = Number(n || 0); return (Math.round(v * 10000) / 10000).toString(); };
         const refOpen = new Set();

@@ -36,4 +36,36 @@ public static class EntryCaptureTrigger
         }
         catch { /* never in the way of the alert */ }
     }
+
+    // A pump.fun trader in the trader study bought a coin: record its trades from the buy, so the study can replay a follower who buys
+    // 2 s after the trader's first buy (metric A). First buy per trader and coin per 24 h; at most 400 a day, since each one becomes a
+    // replay with a candle fetch in the next categorizer run. Key "pb:" + the transaction, which the categorizer joins on.
+    private static int _studyDay = -1, _studyToday;
+    public static void WatchStudyBuy(string trader, string mint, DateTime createdAtUtc, string tx)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(mint) || string.IsNullOrEmpty(trader) || string.IsNullOrEmpty(tx)) return;
+            var now = DateTime.UtcNow;
+            var key = $"pb|{trader.ToLowerInvariant()}|{mint}";
+            if (Sent.TryGetValue(key, out var at) && now - at < TimeSpan.FromHours(24)) return;
+            lock (Sent)
+            {
+                if (_studyDay != now.DayOfYear) { _studyDay = now.DayOfYear; _studyToday = 0; }
+                if (_studyToday >= 400) return;
+                _studyToday++;
+            }
+            Sent[key] = now;
+            var callMs = new DateTimeOffset(DateTime.SpecifyKind(createdAtUtc, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
+            var body = new { mint, callMs, key = StudyKey(tx) };
+            _ = Task.Run(async () =>
+            {
+                try { using var _ = await Http.PostAsJsonAsync("http://127.0.0.1:8142/watch", body); }
+                catch { /* the sidecar is down or busy: this buy just has no 1-second path */ }
+            });
+        }
+        catch { /* never in the way of the alert */ }
+    }
+
+    public static string StudyKey(string tx) => "pb:" + (tx.Length > 61 ? tx[..61] : tx);
 }

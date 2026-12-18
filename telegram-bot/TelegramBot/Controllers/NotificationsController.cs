@@ -261,6 +261,9 @@ public class NotificationsController : ControllerBase
                 return Ok(new { accepted = false, reason = "duplicate" });
 
             var chain = ChainInfo.FromNetworkId(req.ChainId);
+            // a trader in the study bought: record the coin from this buy for the study's "2 s after the first buy" replay
+            if (req.IsBuy && req.ChainId == 1399811149 && TraderStudyRoster.Contains(Platform.Pump, req.ActorHandle))
+                EntryCaptureTrigger.WatchStudyBuy(req.ActorHandle, req.CoinMint, req.CreatedAt, req.ExternalId);
             // Every live trade tells the trending alerts where this token is right now.
             if (req.MarketCap is > 0) _confluenceService.NoteMarketCap(req.CoinMint, (decimal)req.MarketCap.Value);
             var sideWord = req.IsBuy ? "bought" : "sold";
