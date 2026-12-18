@@ -35,6 +35,7 @@ public class TelegramBotPollingService : BackgroundService
 
 Your settings are one tap away (button below): traders, groups, alert types and chains, already signed in.{FeedLine()}
 
+/app, /site, /manage - your live feed and settings, all in the app
 /top - top tokens (e.g. /top 1h, /top sol 1d)
 /subscribe - full alerts: ticker, size, contract ({price} SOL / {days} days){XLine("Updates and new features on")}
 
@@ -408,7 +409,7 @@ GROUPCHAT is not affiliated with FOMO or Pump.fun.";
     }
 
     private async Task<InlineKeyboardMarkup> BuildManageButtonAsync(long chatId) =>
-        new(InlineKeyboardButton.WithUrl("Open my settings", await SmartLinkAsync(chatId)));
+        new(InlineKeyboardButton.WithUrl("Go to app", await SmartLinkAsync(chatId)));   // the whole site (feed + settings), not just settings
 
     // Settings and chains were managed with inline buttons in chat; old messages still carry
     // them. They all live on the site now.
@@ -640,12 +641,13 @@ Your follows came with you. Your free trial is on, everything unlocked. After it
                 await SendWithFallbackAsync(chatId, HelpText(helpPrice, helpDays, await SmartLinkAsync(chatId)), ParseMode.Markdown, await BuildManageButtonAsync(chatId));
                 break;
 
-            // /site is the one users are told about; /manage stays for everyone who already knows it.
+            // /site is the one users are told about; /manage stays for everyone who already knows it; /app since 2026-12-17 (GROUPCHAT is "the app" from now on)
+            case "/app":
             case "/site":
             case "/manage":
                 await _botClient.SendTextMessageAsync(
                     chatId: chatId,
-                    text: "Your settings page: who you follow, categories, alert types, chains and minimums. The button signs you in, no password. It's your own link, don't share it.",
+                    text: "Your live feed and settings, all in the app.",
                     replyMarkup: await BuildManageButtonAsync(chatId),
                     disableWebPagePreview: true
                 );
