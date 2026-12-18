@@ -85,7 +85,8 @@ function vipWhy(h, f = followers[h] || 0) {
   try { must = JSON.parse(fs.readFileSync(path.join(DIR, 'must-watch.json'), 'utf8')).map(x => x.toLowerCase()); } catch {}
   try { movers = JSON.parse(fs.readFileSync(path.join(DIR, 'movers.json'), 'utf8')); } catch {}
   try { movers = { ...JSON.parse(fs.readFileSync(path.join(DIR, 'movers-live.json'), 'utf8')), ...movers }; } catch {}
-  if (must.includes(h)) return 'must-watch';
+  // must-watch-notes.json: who the account is ("President @ Solana Foundation · via Grok"), shown in the admin copy only
+  if (must.includes(h)) { try { const n = JSON.parse(fs.readFileSync(path.join(DIR, 'must-watch-notes.json'), 'utf8'))[h]; if (n) return n; } catch {} return 'must-watch'; }
   if (movers[h] && movers[h].events >= 2) return 'moved ' + movers[h].events + ' tokens before';
   if (f >= 500000) return 'mega account';
   if (f >= 100000 && tr >= 400) return 'big, tracked by ' + tr + ' Axiom traders';
