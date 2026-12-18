@@ -60,7 +60,11 @@ public class CandleClient
             if (!older || got[0].T * 1000 <= startMs) break;
             to = got[0].T * 1000 - 1;
         }
-        return new ChartFetch(bars.Where(b => b.T * 1000 >= startMs - 60_000).GroupBy(b => b.T).Select(g => g.First()).OrderBy(b => b.T).ToList(), supply, created, older);
+        // plus the last bar before the window: on a coin that trades rarely there may be no bar inside it before the start, and that
+        // bar's close is still the price then (the chart's lead-in and the price at the alert carry it forward)
+        var keep = bars.Where(b => b.T * 1000 >= startMs - 60_000).ToList();
+        if (bars.Where(b => b.T * 1000 < startMs - 60_000).MaxBy(b => b.T) is { } prev) keep.Add(prev);
+        return new ChartFetch(keep.GroupBy(b => b.T).Select(g => g.First()).OrderBy(b => b.T).ToList(), supply, created, older);
     }
 
     private static string Caip(int networkId) =>

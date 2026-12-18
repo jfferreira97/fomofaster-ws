@@ -357,6 +357,38 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
 .twjoin>span,.twsite{display:inline-flex;align-items:center;gap:4px}
 .twsite{color:#6CC9FB!important}
 .twsite:hover{text-decoration:underline}
+/* performance of an alert: peak and now as multiples of the market cap at the alert (the only numbers a hidden alert shows) */
+.xmx{display:flex;flex-direction:column;align-items:flex-end;justify-content:center;line-height:1.15;gap:1px}
+.xmx .xl{display:flex;align-items:baseline;justify-content:flex-end;gap:6px;font:500 11px var(--mono);white-space:nowrap}
+.xmx .xl .k{font-size:9.5px;letter-spacing:.04em;color:var(--fa);opacity:.75}
+.xmx .xl .v{min-width:4.2em;text-align:right;color:#c9d0dc}
+.xmx .xl.hot .v{font-weight:600;font-size:12.5px;color:var(--buy)}
+.xmx .xl.up .v{color:#6fbf98}.xmx .xl.hot .v{color:var(--buy)}.xmx .xl.dn .v{color:#d9768a}
+.r.xmr.hid .c-tk .sym{filter:blur(5px);user-select:none;pointer-events:none;color:var(--mu)}
+.r.xmr.hid .c-tk .coin{cursor:pointer}
+.xmlockn{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin:0 0 8px;font-size:12.5px;line-height:1.45;color:var(--mu)}
+.xmlockn a{color:var(--accent);font-weight:600;text-decoration:none} .xmlockn a:hover{text-decoration:underline}
+.xmnote{margin:0;padding:8px 14px;border-bottom:1px solid var(--line);font-size:12px;line-height:1.5;color:var(--mu)}
+.xmnote a{color:var(--accent);font-weight:600;text-decoration:none} .xmnote a:hover{text-decoration:underline}
+/* the mini chart: the move since the alert, one thin line, recessive axes */
+.xmch{position:relative;margin:0 0 10px;max-width:560px}
+.xmch .xmst{display:flex;flex-wrap:wrap;gap:2px 14px;margin-bottom:4px;font:500 11.5px var(--mono);color:var(--mu)}
+.xmch .xmst b{font-weight:600;color:var(--tx)} .xmch .xmst b.up{color:var(--buy)} .xmch .xmst b.dn{color:var(--sell)}
+.xmch .xmbox{position:relative;height:150px;border:1px solid var(--line);border-radius:8px;background:#0b0e13;overflow:hidden}
+.xmch svg{display:block;width:100%;height:100%;touch-action:pan-y;cursor:crosshair}
+.xmch .xmtip{position:absolute;top:6px;z-index:2;pointer-events:none;padding:4px 8px;border:1px solid var(--line2);border-radius:6px;background:rgba(20,24,33,.94);font:500 11px/1.35 var(--mono);color:var(--tx);white-space:nowrap}
+.xmch .xmtip i{font-style:normal;color:var(--mu)}
+.xmch .xmmsg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--fa)}
+.xmch .xmap{margin-top:3px;font-size:11px;color:var(--fa)}
+#xmbub{position:fixed;z-index:70;max-width:min(330px,calc(100vw - 16px));padding:8px 12px 6px;border-radius:14px 14px 14px 4px;background:#182533;border:1px solid #243447;box-shadow:0 12px 34px rgba(0,0,0,.55);font:13.5px/1.45 var(--sans);color:#e8ebf1;overflow-wrap:anywhere}
+#xmbub[hidden]{display:none}
+#xmbub .bh{font-weight:700}
+#xmbub .bw b{color:#6ab3f3;font-weight:600}
+#xmbub .bm{color:#c9d0dc}
+#xmbub code{display:block;margin:4px 0 2px;font:12px/1.4 var(--mono);color:#9fb3c8;word-break:break-all}
+#xmbub .bt{text-align:right;font-size:11px;color:#7a8da1}
+#xmbub .bt a{color:var(--accent);font-weight:600;text-decoration:none}
+@media (max-width:759px){.r.xmr .c-am{display:none}.xmx .xl{font-size:10px;gap:4px}.xmx .xl.hot .v{font-size:11.5px}.xmx .xl .v{min-width:3.6em}}
 @media (max-width:759px){.xmd .xmline{display:flex}.r.xmr .dsk .c-tk .ch,.r.xmr .dsk .c-tk .cp{display:none}}   /* narrow: the ticker keeps the line, chain and copy go under it */
 .xmd .xmline{align-items:center;gap:7px;flex-wrap:wrap}
 .xmd .xmline .ch{font:600 9.5px/1 var(--mono);letter-spacing:.05em;color:var(--mu);padding:3px 5px;border:1px solid var(--line2);border-radius:4px}
@@ -586,8 +618,10 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
     minMc: store.get('minMc', 0), minUsd: store.get('minUsd', 0),
     muted: readMutes(), chains: new Set(store.get('chains', [])), tier: 'demo', tab: 'feed',
     // which categories the feed shows: null = all of them; else a set of TYPES keys (several can be on at once)
-    sel: (() => { const v = store.get('sel', null), ks = Array.isArray(v) ? v.filter((k) => TYPES[k]) : [];   // a saved key that is gone reads as All
-      return ks.length && ks.length < Object.keys(TYPES).length ? new Set(ks) : null; })(),
+    // 'xmajor' is a category like the others (it is only there once the server says the reader has the tab); an older saved tab 'xmajor' reads as it alone
+    sel: (() => { const v = store.get('sel', null), ks = Array.isArray(v) ? v.filter((k) => TYPES[k] || k === 'xmajor') : [];   // a saved key that is gone reads as All
+      if (store.get('tab', null) === 'xmajor') return new Set(['xmajor']);
+      return ks.length && !(ks.length === Object.keys(TYPES).length && !ks.includes('xmajor')) ? new Set(ks) : null; })(),
     fold: store.get('fold', false)   // calls / theses shown whole unless the reader folded them
   };
   const save = () => {
@@ -654,6 +688,11 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
     return true;
   }
   const inTab = (a, id) => id === 'all' || (TYPES[id] && TYPES[id][1].includes(a.type));
+  // X Major Interactions is a category like Buys or Locks. Picked alone it is its own view (the last 7 days, its own columns); picked with
+  // others (All included) its alerts that arrive live sit in the feed between the others.
+  const catKeys = () => [...Object.keys(TYPES), ...(st.xm ? ['xmajor'] : [])];
+  const xmSolo = () => !!st.xm && !!st.sel && st.sel.size === 1 && st.sel.has('xmajor');
+  const xmMixed = () => !!st.xm && !xmSolo() && (!st.sel || st.sel.has('xmajor'));
   const inSel = (a) => !st.sel || st.sel.has(typeKey(a.type));   // the categories picked in the tabs
 
   // For calls the row shows only the caller's own words, not the "TICKER callout by x: ($y MC)" lead or the position line.
@@ -1322,17 +1361,16 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
   // All, or any mix of categories: from All a tap isolates one, then taps add or drop others; dropping the last one or
   // picking every one is All again. X Major Interactions is its own view (different columns), so it stands alone.
   function pickTab(id) {
-    const cats = Object.keys(TYPES), drop = st.tab !== 'xmajor' && !!st.sel?.has(id);
-    if (id === 'xmajor') st.tab = 'xmajor';
-    else if (id === 'all') { st.tab = 'feed'; st.sel = null; }
-    else if (st.tab === 'xmajor' || !st.sel) { st.tab = 'feed'; st.sel = new Set([id]); }
+    const cats = catKeys(), drop = !!st.sel?.has(id);
+    if (id === 'all') st.sel = null;
+    else if (!st.sel) st.sel = new Set([id]);
     else {
       drop ? st.sel.delete(id) : st.sel.add(id);
       if (!st.sel.size || cats.every((k) => st.sel.has(k))) st.sel = null;
     }
     track('tab:' + (drop ? '-' : '') + id); save(); renderTabs(); rerender();
   }
-  const tabOn = (id) => id === 'xmajor' ? st.tab === 'xmajor' : st.tab !== 'xmajor' && (id === 'all' ? !st.sel : !st.sel || st.sel.has(id));   // All lights every category
+  const tabOn = (id) => id === 'all' ? !st.sel : !st.sel || st.sel.has(id);   // All lights every category, X Major included
   let tabSig = '';
   function renderTabs() {
     const box = $('tabs'), sig = TABS.map(([k]) => k).join();
@@ -1372,7 +1410,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
   document.fonts?.addEventListener?.('loadingdone', () => fitTabs());
   const rows = () => list.querySelectorAll('.r');
   function toggleEmpty() {
-    if (st.tab === 'xmajor') return;
+    if (xmSolo()) return;
     const has = rows().length > 0;
     let e = list.querySelector('.empty');
     if (has && e) e.remove();
@@ -1386,10 +1424,11 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
     }
   }
   function rerender(keepPlace) {
-    document.body.classList.toggle('xm', st.tab === 'xmajor');
-    const hd = document.querySelectorAll('.thead span'), lab = st.tab === 'xmajor' ? ['Age', 'Account', 'Token', 'Interaction', matchMedia('(max-width:759px)').matches ? 'Fol.' : 'Followers', 'MC'] : ['Age', 'Trader', 'Token', 'Call/Thesis', 'Amount', 'MC'];
+    const solo = xmSolo();
+    document.body.classList.toggle('xm', solo);
+    const hd = document.querySelectorAll('.thead span'), lab = solo ? ['Age', 'Account', 'Token', 'Interaction', st.xm?.admin && !matchMedia('(max-width:759px)').matches ? 'Followers' : '', matchMedia('(max-width:759px)').matches ? 'Since' : 'Since alert'] : ['Age', 'Trader', 'Token', 'Call/Thesis', 'Amount', 'MC'];
     hd.forEach((h, i) => { h.textContent = lab[i]; });
-    if (st.tab === 'xmajor') { list.scrollTop = 0; xmRender(); return; }
+    if (solo) { list.scrollTop = 0; xmRender(); return; }
     const top0 = list.scrollTop, lt = list.getBoundingClientRect().top; let anchor = null, off = 0;
     if (keepPlace && top0 > 4) for (const r of rows()) { const b = r.getBoundingClientRect(); if (b.bottom > lt + 1) { anchor = r; off = b.top - lt; break; } }
     list.replaceChildren();
@@ -1399,6 +1438,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
       let n = nodes.get(a.id); if (!n) { n = build(a, false); nodes.set(a.id, n); }
       list.append(n); k++;
     }
+    if (xmMixed()) xmMixIn();   // the X Major alerts that arrived live since the page opened, by time among the others
     if (!keepPlace || top0 <= 4) list.scrollTop = 0;
     else list.scrollTop = anchor?.isConnected ? list.scrollTop + anchor.getBoundingClientRect().top - lt - off : top0;
     toggleEmpty(); refit();
@@ -1410,6 +1450,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
     const ok = pass(a), n = build(a, live && ok && inSel(a));
     nodes.set(a.id, n);
     renderTabs();
+    if (xmSolo()) return;   // X Major alone shows only its own rows; a live alert waits in the feed until the reader adds a category
     if (!ok || !inSel(a)) return;
     list.querySelector('.empty')?.remove();
     const before = list.scrollHeight, shifted = list.scrollTop > 4;
@@ -1535,6 +1576,14 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
 
   // What the icon means, in words (hover or long-press): what the big account did and to what.
   function xmWhat(a) {
+    if (a.hidden) {   // the coin is not in the data: say what the account did, not to what
+      const w = '@' + a.who;
+      if (a.how === 'follow') return `Follow: ${w} started following a coin's project on X`;
+      if (a.type === 'RETWEET') return `Repost: ${w} reposted a post about a coin`;
+      if (a.type === 'REPLY') return `Reply: ${w} replied on a post about a coin`;
+      if (a.type === 'QUOTE') return `Quote: ${w} quoted a post about a coin`;
+      return `Post: ${w} posted about a coin`;
+    }
     const who = '@' + a.who, sym = '$' + (a.symbol || '?'), tg = a.target ? a.target : null;
     if (a.how === 'follow') return `Follow: ${who} started following ${tg || 'this project'} on X, the account behind ${sym}`;
     if (a.type === 'RETWEET') return `Repost: ${who} reposted ${tg ? tg + '’s post' : 'a post'} about ${sym}`;
@@ -1588,29 +1637,242 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
   // A repost, quote or reply only passes on someone else's words: say so ("reposted a post mentioning"), it is weaker than linking it yourself
   const XM_PASS = { RETWEET: 'reposted a post mentioning', QUOTE: 'quoted a post mentioning', REPLY: 'replied mentioning' };
   const xmVerb = (x) => (['website', 'link', 'mention'].includes(x.how) && XM_PASS[x.type]) || x.verb;
+  /* ----- performance: peak / now as multiples of the cap at the alert, and the mini chart (data from /api/manage/xmajor/{id}/chart) ----- */
+  const xmDur = (m) => { m = Math.max(0, Math.round(m)); if (m < 60) return m + 'm'; const h = Math.floor(m / 60), r = m % 60; if (h < 10) return h + 'h' + (r ? ' ' + r + 'm' : ''); if (h < 48) return h + 'h'; const d = Math.floor(h / 24); return d + 'd' + (h % 24 ? ' ' + (h % 24) + 'h' : ''); };
+  const xmMul = (v) => (v >= 100 ? Math.round(v) : v >= 10 ? v.toFixed(1).replace(/\.0$/, '') : v.toFixed(2).replace(/0$/, '').replace(/\.0$/, '')) + 'x';
+  // The MC column: a coin you can see shows its cap at the alert with the peak under it; a hidden one shows the peak (big) and the multiple now.
+  function xmMc(cell, x) {
+    const p = x.perf || {}, hid = !!x.hidden; cell.replaceChildren(); cell.classList.remove('c-mc-x');
+    const peak = p.peakX, now = p.nowX, ok = peak != null && peak > 1;
+    // the same two lines on every X Major row, coin shown or hidden: the highest multiple in the 24 h after the alert, and now (owner, 12-17)
+    const box = el('div', 'xmx' + (hid ? ' hid' : ''));
+    const line = (lab, val, cls, tip) => { const d = el('div', 'xl ' + cls); d.append(el('span', 'k', lab), el('span', 'v', val)); d.title = tip; box.append(d); };
+    line('24h', peak != null ? (ok ? xmMul(peak) : '1x') : '—', ok ? 'up hot' : 'flat', ok ? 'Highest in the 24 h after the alert, ' + xmDur(p.peakMins ?? 0) + ' after it' : 'Not above the alert price');
+    line('now', now != null ? xmMul(now) : '—', now == null ? 'flat' : now >= 1 ? 'up' : 'dn', 'Market cap now vs at the alert' + (!hid && x.mc != null ? ' (' + money(x.mc) + ')' : ''));
+    cell.append(box);
+  }
+  const xmChartCache = new Map(), xmChartQ = []; let xmChartBusy = 0;
+  function xmChartGet(id) {
+    const c = xmChartCache.get(id); if (c && Date.now() - c.at < 60000) return c.p;
+    const p = new Promise((res) => { xmChartQ.push(async () => { try { const r = await fetch('/api/manage/xmajor/' + id + '/chart', { credentials: 'same-origin' }); res(r.ok ? await r.json() : null); } catch { res(null); } }); xmChartPump(); });
+    xmChartCache.set(id, { at: Date.now(), p }); return p;
+  }
+  function xmChartPump() { while (xmChartBusy < 2 && xmChartQ.length) { const f = xmChartQ.shift(); xmChartBusy++; f().finally(() => { xmChartBusy--; xmChartPump(); }); } }
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  const sv = (t, at) => { const e = document.createElementNS(SVGNS, t); for (const k in at) e.setAttribute(k, at[k]); return e; };
+  // The move since the alert, one line on two aligned rulers: market cap on the left, multiple of the cap at the alert on the right
+  // (mc = x * mc0, 1x dashed). x is real time in the viewer's local time, from the alert to the last point. Hover or drag: crosshair + tooltip.
+  const p2 = (n) => String(n).padStart(2, '0');
+  const xmHM = (d) => p2(d.getHours()) + ':' + p2(d.getMinutes()), xmDM = (d) => p2(d.getDate()) + '/' + p2(d.getMonth() + 1), xmFull = (d) => xmDM(d) + ' ' + xmHM(d);
+  const niceStep = (raw) => { const e = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / e; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * e; };
+  const XM_STEPS = [5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 10080].map((m) => m * 60000);
+  // Round tick times (local) inside [t0, t1], about 4-5 of them: hours for a short span, days for a long one.
+  function xmTimeTicks(t0, t1, most) {
+    const span = t1 - t0; let step = XM_STEPS.find((s) => span / s <= most) || XM_STEPS[XM_STEPS.length - 1];
+    const out = [], d0 = new Date(t0), mid = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate()).getTime();
+    if (step >= 86400000) { const n = Math.round(step / 86400000); for (let d = new Date(mid); d.getTime() <= t1; d.setDate(d.getDate() + n)) if (d.getTime() >= t0) out.push(d.getTime()); }
+    else for (let t = mid + Math.ceil((t0 - mid) / step) * step; t <= t1; t += step) out.push(t);   // (a DST shift of an hour inside a day is ignored)
+    return out;
+  }
+  // Our notification for this alert, drawn like a Telegram message: what went out, without followers or the reason an account is watched.
+  // A hidden alert gets the free text: "a coin", no target, no contract (the page never has them).
+  const xmBub = Object.assign(el('div'), { id: 'xmbub', hidden: true }); document.body.append(xmBub);
+  let xmBubT = 0, xmBubOn = null;
+  function xmBubHide() { clearTimeout(xmBubT); xmBub.hidden = true; xmBubOn = null; }
+  const xmBubLater = () => { clearTimeout(xmBubT); xmBubT = setTimeout(xmBubHide, 220); };
+  xmBub.addEventListener('mouseenter', () => clearTimeout(xmBubT)); xmBub.addEventListener('mouseleave', xmBubLater);
+  document.addEventListener('pointerdown', (e) => { if (!xmBub.hidden && !e.target.closest?.('#xmbub, .xmbubhit')) xmBubHide(); });
+  list.addEventListener('scroll', xmBubHide, { passive: true });
+  function xmBubShow(anchor, x, d) {
+    clearTimeout(xmBubT); xmBubOn = anchor; xmBub.replaceChildren();
+    const hid = !!x.hidden, act = x.act || (x.how === 'follow' ? 'follow' : XM_TAG[x.type] || 'post');
+    xmBub.append(el('div', 'bh', '𝕏 X Major Interaction · ' + act));
+    const who = el('div', 'bw'); who.append(el('b', null, '@' + x.who), document.createTextNode(' ' + (x.verb || xmVerb(x) || '') + ' '));
+    if (hid) who.append(el('b', null, 'a coin'));
+    else { if (x.target) who.append(document.createTextNode(x.target + ' → ')); who.append(el('b', null, '$' + (x.symbol || '?')), document.createTextNode(x.chain ? ' (' + x.chain + ')' : '')); }
+    xmBub.append(who);
+    const mc = hid ? d?.mc0 : x.mc, mk = [mc > 0 ? 'mc ' + money(mc) : '', !hid && x.liq > 0 ? 'liq ' + money(x.liq) : ''].filter(Boolean).join(' · ');
+    if (mk) xmBub.append(el('div', 'bm', mk));
+    xmBub.append(el('code', null, hid ? '••••••••' : x.address || ''));
+    const ft = el('div', 'bt'); if (hid) { const ua = el('a', null, 'Unlock'); ua.href = '/manage'; ua.onclick = () => track('xm:unlock', true); ft.append(ua, document.createTextNode('  ·  ')); }
+    ft.append(document.createTextNode(xmFull(new Date(x.at)))); xmBub.append(ft);
+    xmBub.hidden = false;
+    const r = anchor.getBoundingClientRect(), w = xmBub.offsetWidth, h = xmBub.offsetHeight, below = innerHeight - r.bottom;
+    xmBub.style.left = Math.max(8, Math.min(r.left - 6, innerWidth - w - 8)) + 'px';
+    xmBub.style.top = (below >= h + 14 || below >= r.top ? Math.min(r.bottom + 8, innerHeight - h - 8) : Math.max(8, r.top - h - 8)) + 'px';
+  }
+  function xmDrawChart(box, d, x) {
+    const pts = (d.points || []).filter((q) => Array.isArray(q) && isFinite(q[0]) && isFinite(q[1]));
+    box.replaceChildren();
+    if (pts.length < 2) { box.append(el('div', 'xmmsg', 'No price data yet')); return; }
+    const W = box.clientWidth || 300, H = box.clientHeight || 150, narrow = W < 420, mc0 = d.mc0 > 0 ? d.mc0 : null;
+    let L = mc0 ? (narrow ? 50 : 58) : 14, pw;
+    const R = narrow ? 36 : 42, T = 16, B = 20, ph = H - T - B;
+    const capLbl = (v) => money(v).replace(/\.0+(?=[KMB]?$)/, '');   // ruler labels: "$19M", not "$19.00M"
+    const t0 = Date.parse(x.at), maxT = Math.max(...pts.map((q) => q[0])) || 1, t1 = t0 + maxT * 60000, ys = pts.map((q) => q[1]);
+    // the line starts a little before the alert (candles from before it; a curve without them gets the same empty lead), so the alert sits inside the plot
+    const minPt = Math.min(...pts.map((q) => q[0])), tMin = minPt < 0 ? minPt : -Math.min(720, Math.max(10, 0.12 * maxT)), span = maxT - tMin, tS = t0 + tMin * 60000;
+    const hi = Math.max(1.05, Math.max(...ys) * 1.06), lo = Math.min(0.95, Math.min(...ys) * 0.94);
+    const X = (t) => L + ((t - tMin) / span) * pw, Y = (v) => T + (1 - (v - lo) / (hi - lo)) * ph;
+    const up = ys[ys.length - 1] >= 1, col = up ? '#2fd38a' : '#f0506e';
+    const svg = sv('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, 'aria-label': 'Price since the alert' });
+    const txt = (xx, yy, anchor, str, fill, extra) => { const e = sv('text', { x: xx, y: yy, 'text-anchor': anchor, fill: fill || '#586377', 'font-size': 10, 'font-family': 'IBM Plex Mono,monospace', ...(extra || {}) }); e.textContent = str; svg.append(e); return e; };
+    // y rulers: nice round market caps on the left, the same heights labelled in multiples on the right; the 1x line always has both
+    const gap = narrow ? 30 : 28, grid = [];
+    if (mc0) {
+      const step = niceStep(((hi - lo) * mc0) / Math.max(2, Math.floor(ph / gap)));
+      for (let v = Math.ceil((lo * mc0) / step) * step; v <= hi * mc0 + 1e-9; v += step) grid.push(v / mc0);
+    } else { const s = niceStep((hi - lo) / Math.max(2, Math.floor(ph / gap))); for (let v = Math.ceil(lo / s) * s; v <= hi + 1e-9; v += s) grid.push(v); }
+    const rows = [...grid.filter((v) => Math.abs(Y(v) - Y(1)) >= 14 && Y(v) > T - 2 && Y(v) < T + ph + 2), 1];
+    // the left ruler is as wide as its longest label (10px mono ≈ 6.1px a character), so "$18.07M" is never cut on a phone
+    if (mc0) L = Math.max(L, Math.ceil(Math.max(...rows.map((v) => capLbl(v * mc0).length)) * 6.1) + 16);
+    pw = W - L - R;
+    for (const v of rows) {
+      const y = Y(v), base = v === 1;
+      svg.append(sv('line', { x1: L, x2: W - R, y1: y, y2: y, stroke: base ? '#2a3243' : '#161b25', 'stroke-width': 1, 'stroke-dasharray': base ? '3 3' : '' }));
+      if (mc0) txt(L - 12, y + 3.5, 'end', capLbl(v * mc0), base ? '#808a9c' : '#586377');
+      txt(W - R + 5, y + 3.5, 'start', xmMul(v), base ? '#808a9c' : '#586377');
+    }
+    // x ruler: the alert's date-time and the last point's at the ends, round local times between
+    const sameDay = new Date(tS).toDateString() === new Date(t1).toDateString(), days = (t1 - tS) / 86400000;
+    const lEnd = xmFull(new Date(tS)), rEnd = xmFull(new Date(t1));
+    txt(L, H - 5, 'start', lEnd, '#808a9c'); txt(W - R, H - 5, 'end', rEnd, '#808a9c');
+    const taken = [[L, L + lEnd.length * 6.2], [W - R - rEnd.length * 6.2, W - R]];   // the end labels' room
+    const tickAt = (px, lab) => {   // a tick and its label, unless it would touch one already there
+      const w = lab.length * 6.1, a0 = px - w / 2, a1 = px + w / 2;
+      if (!taken.every(([x0, x1]) => a1 < x0 - 8 || a0 > x1 + 8)) return false;
+      taken.push([a0, a1]); svg.append(sv('line', { x1: px, x2: px, y1: T + ph, y2: T + ph + 3, stroke: '#2a3243' })); txt(px, H - 5, 'middle', lab); return true;
+    };
+    let prevDay = new Date(tS).toDateString();
+    tickAt(X(0), days > 3 ? xmDM(new Date(t0)) : xmHM(new Date(t0)));   // the alert's own time first, so the round ticks give way to it
+    for (const t of xmTimeTicks(tS, t1, narrow ? 4 : 5.5)) {
+      const dt = new Date(t), lab = days > 3 ? xmDM(dt) : sameDay ? xmHM(dt) : (dt.toDateString() !== prevDay ? xmFull(dt) : xmHM(dt));
+      if (tickAt(X((t - t0) / 60000), lab)) prevDay = dt.toDateString();
+    }
+    const pre = pts.filter((q) => q[0] <= 0), post = pts.filter((q) => q[0] >= 0), path = (arr) => arr.map((q, i) => (i ? 'L' : 'M') + X(q[0]).toFixed(1) + ' ' + Y(q[1]).toFixed(1)).join(' ');
+    if (pre.length > 1) svg.append(sv('path', { d: path(pre), fill: 'none', stroke: '#808a9c', 'stroke-opacity': 0.6, 'stroke-width': 1.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));   // before the alert: muted, no fill
+    if (!d.approx) {
+      const gid = 'xg' + Math.random().toString(36).slice(2, 7), g = sv('linearGradient', { id: gid, x1: 0, y1: 0, x2: 0, y2: 1 });
+      g.append(sv('stop', { offset: '0%', 'stop-color': col, 'stop-opacity': 0.16 }), sv('stop', { offset: '100%', 'stop-color': col, 'stop-opacity': 0 }));
+      const df = sv('defs', {}); df.append(g); svg.append(df);
+      svg.append(sv('path', { d: path(post) + ` L${X(maxT).toFixed(1)} ${Y(lo).toFixed(1)} L${X(0).toFixed(1)} ${Y(lo).toFixed(1)}Z`, fill: `url(#${gid})` }));
+    }
+    svg.append(sv('path', { d: path(post), fill: 'none', stroke: col, 'stroke-width': 1.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'stroke-dasharray': d.approx ? '4 4' : '' }));
+    const pk = post.reduce((m, q) => (q[1] > m[1] ? q : m), post[0] || pts[0]);
+    if (pk[1] > 1.05 && pk[0] > 0) {
+      svg.append(sv('circle', { cx: X(pk[0]), cy: Y(pk[1]), r: 2.5, fill: col }));
+      txt(Math.min(W - R - 12, Math.max(L + 18, X(pk[0]))), Y(pk[1]) - 6, 'middle', xmMul(pk[1]), col, { 'font-size': 10.5, 'font-weight': 600 });
+    }
+    // the alert: the GROUPCHAT logo in a small round bubble on the curve at t = 0; hover or tap it for the alert as we sent it
+    const bx = X(0), by = Y(1), cid = 'xc' + Math.random().toString(36).slice(2, 7), cp = sv('clipPath', { id: cid });
+    cp.append(sv('circle', { cx: bx, cy: by, r: 8 })); svg.append(cp);
+    svg.append(sv('circle', { cx: bx, cy: by, r: 9.5, fill: '#0b0e13', stroke: '#808a9c', 'stroke-width': 1 }));
+    const img = sv('image', { x: bx - 8, y: by - 8, width: 16, height: 16, href: '/groupchat-logo.png', 'clip-path': `url(#${cid})`, preserveAspectRatio: 'xMidYMid slice' });
+    img.addEventListener('error', () => img.remove()); svg.append(img);
+    const hit = sv('circle', { cx: bx, cy: by, r: 13, fill: 'transparent', class: 'xmbubhit', style: 'cursor:help' }); svg.append(hit);
+    const cx = sv('line', { y1: T, y2: T + ph, stroke: '#808a9c', 'stroke-width': 1, 'stroke-dasharray': '2 3', visibility: 'hidden' }), dot = sv('circle', { r: 3.5, fill: col, stroke: '#0b0e13', 'stroke-width': 1.5, visibility: 'hidden' });
+    svg.append(cx, dot);
+    const tip = el('div', 'xmtip'); tip.hidden = true;
+    let clr = 0;
+    const move = (e) => {
+      clearTimeout(clr);
+      const r = svg.getBoundingClientRect(), t = Math.min(maxT, Math.max(tMin, tMin + ((e.clientX - r.left - L) / pw) * span));
+      let k = 0; for (let i = 1; i < pts.length; i++) if (Math.abs(pts[i][0] - t) < Math.abs(pts[k][0] - t)) k = i;
+      const q = pts[k], px = X(q[0]);
+      cx.setAttribute('x1', px); cx.setAttribute('x2', px); cx.setAttribute('visibility', 'visible');
+      dot.setAttribute('cx', px); dot.setAttribute('cy', Y(q[1])); dot.setAttribute('visibility', 'visible');
+      tip.replaceChildren(); tip.append(document.createTextNode(xmFull(new Date(t0 + q[0] * 60000))));
+      if (mc0) tip.append(document.createTextNode(' · ' + money(mc0 * q[1])));
+      tip.append(document.createTextNode(' · '), el('b', null, xmMul(q[1])));
+      tip.hidden = false; const w = tip.offsetWidth; tip.style.left = Math.max(2, Math.min(W - w - 2, px + (px > W / 2 ? -w - 10 : 10))) + 'px';
+    };
+    const off = () => { cx.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); tip.hidden = true; };
+    svg.addEventListener('pointermove', move); svg.addEventListener('pointerdown', move);
+    svg.addEventListener('pointerleave', off); svg.addEventListener('pointercancel', off);
+    svg.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') clr = setTimeout(off, 1800); });
+    // the bubble has its own popover: the crosshair tooltip steps aside while the pointer is on it
+    hit.addEventListener('pointermove', (e) => e.stopPropagation());
+    hit.addEventListener('pointerenter', (e) => { off(); if (e.pointerType === 'mouse') xmBubShow(hit, x, d); });
+    hit.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') xmBubLater(); });
+    hit.addEventListener('pointerdown', (e) => { e.stopPropagation(); off(); if (e.pointerType !== 'mouse') (xmBubOn === hit ? xmBubHide() : xmBubShow(hit, x, d)); });
+    box.append(svg, tip);
+  }
+  // The chart block of a row: a line of numbers, the chart (fetched when it scrolls into view), a note when it is only the peak and now.
+  const xmIO = 'IntersectionObserver' in window ? new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { xmIO.unobserve(e.target); e.target._load?.(); } }, { root: null, rootMargin: '120px' }) : null;
+  function xmChartBox(x, onPerf) {
+    const wrap = el('div', 'xmch'), stat = el('div', 'xmst'), box = el('div', 'xmbox'); wrap.append(stat, box);
+    const p = x.perf || {};
+    const put = (peak, pm, now) => {
+      stat.replaceChildren();
+      if (peak != null && peak > 1) { const s = el('span'); s.append(document.createTextNode('24h max '), el('b', 'up', xmMul(peak)), document.createTextNode(pm != null ? ' · ' + xmDur(pm) + ' after the alert' : '')); stat.append(s); }
+      else if (peak != null) stat.append(el('span', null, 'Not above the alert price yet'));
+      if (now != null) { const s = el('span'); s.append(document.createTextNode('Now '), el('b', now >= 1 ? 'up' : 'dn', xmMul(now))); stat.append(s); }
+      if (!x.hidden && x.mc != null) stat.append(el('span', null, 'MC at alert ' + money(x.mc)));
+    };
+    put(p.peakX, p.peakMins, p.nowX);
+    let drawn = null;
+    wrap._load = async () => {
+      box.replaceChildren(el('div', 'xmmsg', 'Loading…'));
+      const d = await xmChartGet(x.id);
+      if (!d || !d.points) { box.replaceChildren(el('div', 'xmmsg', 'No price data yet')); return; }
+      if (!d.approx && d.peakX != null) { x.perf = { ...(x.perf || {}), peakX: d.peakX, peakMins: d.peakMins, nowX: d.nowX, src: 'candles' }; if (!x.hidden && d.nowX != null && x.mc) x.perf.nowMc = Math.round(d.nowX * x.mc); onPerf?.(); }   // the chart is the truth: the row's numbers follow it
+      const q = x.perf || {};
+      put(q.peakX, q.peakMins, q.nowX);
+      drawn = d; xmDrawChart(box, d, x);
+      if (d.approx) wrap.append(el('div', 'xmap', 'Candles are not available for this coin: the line joins the alert, the peak and now.'));
+    };
+    if (window.ResizeObserver) { let w0 = 0; new ResizeObserver(() => { const w = box.clientWidth; if (drawn && w && Math.abs(w - w0) > 2) { w0 = w; xmDrawChart(box, drawn, x); } }).observe(box); }
+    if (xmIO) xmIO.observe(wrap); else wrap._load();
+    return wrap;
+  }
+  // A win, like a win post: once per alert per browser, at most one every few minutes and two per visit. A coin you cannot see stays unnamed.
+  const XMW = { seen: 'ff_xmw_seen', last: 'ff_xmw_last', min: 2, gap: 6 * 60000 };
+  let xmWinShown = 0;
+  function xmWinToast() {
+    if (document.hidden || xmWinShown >= 2 || !st.xm) return;
+    let seen = []; try { seen = JSON.parse(localStorage.getItem(XMW.seen) || '[]'); } catch {}
+    if (Date.now() - (+localStorage.getItem(XMW.last) || 0) < XMW.gap) return;
+    const best = st.xm.alerts.filter((x) => x.perf?.peakX >= XMW.min && Date.now() - Date.parse(x.at) < 36 * 3600000 && !seen.includes(x.id)).sort((a, b) => b.perf.peakX - a.perf.peakX)[0];
+    if (!best) return;
+    xmWinShown++; seen.push(best.id); try { localStorage.setItem(XMW.seen, JSON.stringify(seen.slice(-300))); localStorage.setItem(XMW.last, String(Date.now())); } catch {}
+    const tag = best.how === 'follow' ? 'follow' : XM_TAG[best.type] || 'post';
+    toast('@' + best.who + '’s ' + tag + ' → ' + xmMul(best.perf.peakX) + ' in ' + xmDur(best.perf.peakMins ?? 0) + (best.hidden ? '' : ' · $' + (best.symbol || '?')), null, 'win');
+    const b = el('button', null, best.hidden ? 'Unlock' : 'View');
+    b.onclick = () => {
+      track('xm:win:' + (best.hidden ? 'unlock' : 'view'), true); hideToast();
+      if (best.hidden) { location.href = '/manage'; return; }
+      if (!list.querySelector('.r[data-id="xm' + best.id + '"]')) { st.sel = new Set(['xmajor']); save(); renderTabs(); rerender(); }
+      setTimeout(() => list.querySelector('.r[data-id="xm' + best.id + '"]')?.scrollIntoView({ block: 'center' }), 60);
+    };
+    toastBox.append(b); armToast(9000);
+  }
+
   function xmRow(x) {
     const card = (() => { try { return x.card ? JSON.parse(x.card) : null; } catch { return null; } })();
-    const who = String(x.who || '').toLowerCase();
+    const who = String(x.who || '').toLowerCase(), hid = !!x.hidden;
     const face = [card?.repostedBy, card?.profile ? null : card?.author].find((p) => p && String(p.handle || '').toLowerCase() === who)?.avatar || null;
-    const a = { id: 'xm' + x.id, type: 'XMajor', ts: Date.parse(x.at), ticker: x.symbol || '', chain: XM_CHAIN[String(x.chain || '').toLowerCase()] || String(x.chain || '').toUpperCase(),
+    const a = { id: 'xm' + x.id, type: 'XMajor', ts: Date.parse(x.at), ticker: x.symbol || '', locked: hid, chain: XM_CHAIN[String(x.chain || '').toLowerCase()] || String(x.chain || '').toUpperCase(),
       ca: x.address, mc: x.mc, links: x.links, trader: '@' + x.who, profile: xUser(x.who), av: face || 'https://unavatar.io/x/' + encodeURIComponent(who),
-      img: x.address && x.chain ? 'https://dd.dexscreener.com/ds-data/tokens/' + encodeURIComponent(String(x.chain).toLowerCase()) + '/' + encodeURIComponent(x.address) + '.png' : null };
+      img: !hid && x.address && x.chain ? 'https://dd.dexscreener.com/ds-data/tokens/' + encodeURIComponent(String(x.chain).toLowerCase()) + '/' + encodeURIComponent(x.address) + '.png' : null };
     const tag = x.how === 'follow' ? 'follow' : XM_TAG[x.type] || 'post';
-    const r = el('div', 'r xmr more pmore'); r.dataset.id = a.id;
+    const r = el('div', 'r xmr more pmore' + (hid ? ' hid' : '')); r.dataset.id = a.id;
     // what it did, in the Call/Thesis column: "reposted @3eyes_iii" · "linked the site of moltbunker.com"
-    const did = () => { const s = el('span', 'q'); s.append(document.createTextNode((xmVerb(x) || tag) + (x.target ? ' ' : ''))); if (x.target) s.append(el('b', null, x.target)); if (x.confluence) s.append(document.createTextNode('  · 🔥 2nd major account')); s.title = xmWhat(x); return s; };
+    const did = () => { const s = el('span', 'q'); s.append(document.createTextNode((xmVerb(x) || tag) + (x.target ? ' ' : hid ? ' a project' : ''))); if (x.target) s.append(el('b', null, x.target)); if (x.confluence || x.confl) s.append(document.createTextNode('  · 🔥 2nd major account')); s.title = xmWhat(x); return s; };
 
     const dsk = el('div', 'dsk');
     const cAge = el('div', 'c-age ago', ago(a.ts)); cAge.dataset.ts = a.ts;
     const cTr = el('div', 'c-tr'); const w = whoEl(a); if (w) cTr.append(w); cTr.append(nameEl(a));
-    const cTk = el('div', 'c-tk'); const tg = el('span', 'tag', tag); tg.title = xmWhat(x); cTk.append(coinEl(a), tg, symEl(a)); if (a.chain) cTk.append(chainEl(a)); const cp = copyEl(a); if (cp) cTk.append(cp);
+    const cTk = el('div', 'c-tk'); const tg = el('span', 'tag', tag); tg.title = xmWhat(x); cTk.append(coinEl(a), tg, hid ? el('span', 'sym', '$HIDDEN') : symEl(a)); if (a.chain && !hid) cTk.append(chainEl(a)); const cp = hid ? null : copyEl(a); if (cp) cTk.append(cp);
     const cTx = el('div', 'c-tx'); cTx.append(did(), tgEl(r));
-    const cAm = el('div', 'c-am'); if (x.whoFollowers != null) { const vb = el('div', 'valbox'); vb.append(el('div', 'amt', kfmt(x.whoFollowers)), el('div', 'pos', '(followers)')); cAm.append(vb); }
-    const cMc = el('div', 'c-mc', a.mc != null ? money(a.mc) : '');
+    const cAm = el('div', 'c-am'); if (x.whoFollowers != null && st.xm?.admin) {   // follower counts are ours, not the readers' (owner, 12-17)
+ const vb = el('div', 'valbox'); vb.append(el('div', 'amt', kfmt(x.whoFollowers)), el('div', 'pos', '(followers)')); cAm.append(vb); }
+    const cMc = el('div', 'c-mc'); xmMc(cMc, x);
     dsk.append(cAge, cTr, cTk, cTx, cAm, cMc);
 
     const d = el('div', 'drop'), tb = el('div', 'tb xmd');
-    const line = el('div', 'xmline'); line.append(did()); if (a.chain) line.append(chainEl(a)); const cp3 = copyEl(a); if (cp3) line.append(cp3); tb.append(line);   // narrow windows: the "what it did" cell has no room on the line
+    const line = el('div', 'xmline'); line.append(did()); if (a.chain && !hid) line.append(chainEl(a)); const cp3 = hid ? null : copyEl(a); if (cp3) line.append(cp3); tb.append(line);
+    if (hid) { const ln = el('div', 'xmlockn'); ln.append(el('span', null, 'Coin hidden on your plan.')); const ua = el('a', null, 'Unlock'); ua.href = '/manage'; ua.onclick = () => track('xm:unlock', true); ln.append(ua); tb.append(ln); }
+    tb.append(xmChartBox(x, () => xmMc(cMc, x)));   // narrow windows: the "what it did" cell has no room on the line
     if (x.link) { const wy = el('div', 'xmwhy'); wy.innerHTML = '🔎 ' + xText(String(x.link).replace(/^🔎\s*(LINK:\s*)?/u, '')) + (x.confluence ? ' · 🔥 2nd major account on this project (after ' + String(x.confluence).split(',').map((h) => '@' + xesc(h)).join(', ') + ')' : ''); tb.append(wy); }
     const chk = String(x.checks || '').split('\n').map((l) => l.trim()).filter(Boolean);
     if (chk.length) {
@@ -1631,7 +1893,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
     }
     else if (x.text) { const q = el('div', 'full'); q.textContent = x.text; tb.append(q); }
     const acts = el('div', 'xmacts');
-    acts.append(xmMuteMenu(x));
+    if (!st.xm.anon) acts.append(xmMuteMenu(x));   // signed out: nothing to mute into
     if (st.xm.admin) {
       const del = el('button', 'xmb del', 'Remove for everyone'); del.title = 'Stop tracking @' + x.who + ' and remove its alerts (like the untrack button on Telegram)';
       del.onclick = async () => {
@@ -1658,6 +1920,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
     d.querySelector('.twmore')?.addEventListener('click', (e) => { e.target.previousElementSibling?.classList.remove('clip'); e.target.remove(); });
     r.addEventListener('click', () => {
       const s = window.getSelection?.(); if (s && !s.isCollapsed && r.contains(s.anchorNode)) return;
+      if (hid) { setOpen(r, !r.classList.contains('x')); return; }   // no coin to open: the click folds or unfolds the row
       const u = xmOpen(x); if (u) { track('xm:open', true); window.open(u, '_blank', 'noopener,noreferrer'); }
     });
     setOpen(r, !st.fold);
@@ -1704,22 +1967,49 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
     const top0 = list.scrollTop;
     list.replaceChildren();
     const xs = st.xm?.alerts || [];
+    if (st.xm && st.xm.full === false && xs.some((a) => a.hidden)) { const n = el('div', 'xmnote'); n.append(document.createTextNode('The newest alerts keep the coin hidden. Their results are open to everyone; full access shows the coin as it happens. ')); const ua = el('a', null, 'Unlock'); ua.href = '/manage'; ua.onclick = () => track('xm:unlock', true); n.append(ua); list.append(n); }
     if (!xs.length) { const e = el('div', 'empty'); e.append(el('b', null, 'No X Major Interaction this week'), document.createTextNode('When a big X account reposts, replies to, quotes or follows a coin that already trades, it shows up here.')); list.append(e); }
     for (const a of xs) list.append(xmRow(a));
     fitNames();   // the Account column fits the longest @handle, as the Trader column does
     xmMuteChips();
     list.scrollTop = top0; frame();
   }
+  const xmKnown = new Set(), xmLive = [];   // every alert id seen so far; the ones that came after the first load
+  // Live X Major alerts in the normal feed: one row at the top like any new alert, with the same sound and notification.
+  function xmAddLive(x) {
+    const r = xmRow(x); r.classList.add('new'); setTimeout(() => r.classList.remove('new'), 2500);
+    list.querySelector('.empty')?.remove();
+    const before = list.scrollHeight, shifted = list.scrollTop > 4;
+    list.prepend(r);
+    if (shifted) list.scrollTop += list.scrollHeight - before;
+    fitNames(); frame();
+    ping('fire'); desktop({ id: 'xm' + x.id, trader: '@' + x.who, type: 'XMajor', msg: x.hidden ? (xmVerb(x) || 'interacted') + ' a project' : (xmVerb(x) || 'interacted') + ' ' + (x.target || '') + ' ($' + (x.symbol || '?') + ')' });
+  }
+  // after a rebuild of the mixed feed: put the live X Major rows back by their time
+  function xmMixIn() {
+    for (const x of xmLive.slice().sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
+      const r = xmRow(x), ts = Date.parse(x.at);
+      const at = [...list.querySelectorAll('.r')].find((q) => +q.querySelector('.ago')?.dataset.ts < ts);
+      at ? list.insertBefore(r, at) : list.append(r);
+    }
+    if (xmLive.length) fitNames();
+  }
   async function xmLoad(force) {
     try {
       const r = await fetch('/api/manage/xmajor', { credentials: 'same-origin' });
-      if (!r.ok) { if (st.xm) { st.xm = null; if (st.tab === 'xmajor') st.tab = 'feed'; const i = TABS.findIndex(([k]) => k === 'xmajor'); if (i >= 0) TABS.splice(i, 1); renderTabs(); rerender(); } return; }
-      const d = await r.json(), sig = JSON.stringify([d.hidden, d.mutes, d.alerts.map((a) => [a.id, a.peakMc])]);
+      if (!r.ok) { if (st.xm) { st.xm = null; if (st.sel?.delete('xmajor') && !st.sel.size) st.sel = null; const i = TABS.findIndex(([k]) => k === 'xmajor'); if (i >= 0) TABS.splice(i, 1); renderTabs(); rerender(); } return; }
+      const d = await r.json(), sig = JSON.stringify([d.hidden, d.mutes, d.alerts.map((a) => [a.id, a.peakMc, a.hidden, a.perf?.peakX])]);
       const first = !st.xm; st.xm = d;
       if (first) { TABS.push(['xmajor', '𝕏 Major Interactions']); TAB_TIP.xmajor = 'Big X accounts reposting, replying to, quoting or following a coin that already trades (last 7 days)'; }
       renderTabs();
-      if (st.tab === 'xmajor' && (force || sig !== st.xmSig)) xmRender();
+      if (first && st.sel?.has('xmajor')) rerender();   // a saved X Major pick waited for the server to say the reader has it
+      const fresh = d.alerts.filter((a) => !xmKnown.has(a.id)); for (const a of d.alerts) xmKnown.add(a.id);
+      if (!first) for (const a of fresh.reverse()) { xmLive.push(a); if (xmMixed()) xmAddLive(a); }   // new since the page opened: into the feed (the first load is history)
+      if (xmSolo() && (force || sig !== st.xmSig)) xmRender();
+      else { const by = new Map(d.alerts.map((a) => [a.id, a])); for (const r of list.querySelectorAll('.r.xmr')) { const n = by.get(r._x?.id), c = r.querySelector('.c-mc'); if (n && c) { if (r._x?.perf?.src === 'candles' && n.perf?.src !== 'candles') n.perf = r._x.perf; r._x = n; xmMc(c, n); } } }   // only the "now" numbers moved: no redraw
+      for (const a of xmLive) { const n = d.alerts.find((q) => q.id === a.id); if (n) Object.assign(a, n); }   // the live ones in the mixed feed keep up too
       st.xmSig = sig;
+      xmWinToast();
     } catch {}
   }
   setInterval(() => { if (!document.hidden && st.xm) xmLoad(); }, 120000);
@@ -1864,12 +2154,13 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
   const syncFold = () => {
     document.body.classList.toggle('fold', st.fold);
     const b = $('bFold'); b.querySelector('svg').innerHTML = st.fold ? UNFOLD_ICON : FOLD_ICON;
-    b.title = st.fold ? 'Show calls, theses and locks in full' : 'Fold calls, theses and locks'; b.setAttribute('aria-label', b.title); b.setAttribute('aria-pressed', String(st.fold));
+    b.title = st.fold ? 'Show calls, theses, locks and X Major in full' : 'Fold calls, theses, locks and X Major'; b.setAttribute('aria-label', b.title); b.setAttribute('aria-pressed', String(st.fold));
   };
   const syncButtons = () => { $('bSound').classList.toggle('on', st.sound); $('bNotif').classList.toggle('on', st.notif); syncFold(); };
   $('bFold').addEventListener('click', () => {
     st.fold = !st.fold; track('fold:' + (st.fold ? 'on' : 'off')); save(); syncFold();
     for (const r of nodes.values()) if (r._fit || r._lock) setOpen(r, !st.fold);   // every call / thesis / lock, also any opened or folded on its own
+    for (const r of list.querySelectorAll('.r.xmr')) setOpen(r, !st.fold);   // X Major rows fold and open with the rest
     frame();
   });
 
