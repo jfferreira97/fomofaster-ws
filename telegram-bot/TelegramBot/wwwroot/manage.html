@@ -110,12 +110,16 @@
     #loginScreen p, #subscribeScreen p { color: var(--text-dim); margin-bottom: 26px; font-size: 14px; max-width: 380px; margin-left: auto; margin-right: auto; }
     #loginAction { display: inline-block; }
 
-    /* What the /manage exchange looks like, so people know what to tap. */
+    /* What the /app exchange looks like, so people know what to tap: drawn in HTML so it always matches what the bot says. */
     .tut { max-width: 420px; margin: 0 auto 24px; }
-    .tut img {
-        display: block; width: 100%; height: auto;
-        border: 1px solid var(--border); border-radius: 12px;
-    }
+    .tgchat { display: flex; flex-direction: column; gap: 6px; padding: 14px 12px; border: 1px solid var(--border); border-radius: 12px; background: #0e1621; text-align: left; font: 14px/1.35 system-ui, -apple-system, 'Segoe UI', sans-serif; }
+    .tgchat .me { align-self: flex-end; background: #2b5278; color: #fff; padding: 6px 10px 6px 12px; border-radius: 14px 14px 4px 14px; }
+    .tgchat .me small, .tgchat .bot small { font-size: 11px; opacity: .6; margin-left: 8px; }
+    .tgchat .row { display: flex; gap: 8px; align-items: flex-end; }
+    .tgchat .row img { width: 30px; height: 30px; border-radius: 50%; flex: none; }
+    .tgchat .col { display: flex; flex-direction: column; gap: 4px; max-width: 88%; }
+    .tgchat .bot { background: #182533; color: #e9edf1; padding: 7px 10px 6px 12px; border-radius: 14px 14px 14px 4px; }
+    .tgchat .btn { background: #1f2f3f; color: #e9edf1; text-align: center; padding: 8px 10px; border-radius: 10px; font-weight: 600; font-size: 13.5px; }
     .tut figcaption {
         display: flex; align-items: center; gap: 8px; margin-top: 11px;
         font-size: 11.5px; color: var(--text-faint);
@@ -1322,12 +1326,18 @@
 </div>
 <div id="loginScreen" style="display:none;">
     <img class="gate-logo" src="/groupchat-logo.png" alt="GROUPCHAT">
-    <div class="login-eyebrow">GROUPCHAT · ALERT CONSOLE</div>
-    <h2 id="loginTitle">Manage Your Alerts</h2>
-    <p id="loginBlurb">Send <b>/site</b> to the bot and tap the link it replies with.</p>
+    <div class="login-eyebrow">GROUPCHAT · THE APP</div>
+    <h2 id="loginTitle">Sign in with Telegram</h2>
+    <p id="loginBlurb">Send <b>/app</b> to the bot and tap the button it replies with. No password.</p>
     <figure class="tut">
-        <img src="/img/manage-tutorial.png" alt="Sending /manage to the bot, which replies with an Open Manage Page button">
-        <figcaption>After entering through Telegram, you'll have full access to your managing dashboard.</figcaption>
+        <div class="tgchat" role="img" aria-label="Sending /app to the bot, which replies with a Go to app button">
+            <div class="me">/app<small>now</small></div>
+            <div class="row"><img src="/groupchat-logo.png" alt=""><div class="col">
+                <div class="bot">Your live feed and settings, all in the app.<small>now</small></div>
+                <div class="btn">Go to app ↗</div>
+            </div></div>
+        </div>
+        <figcaption>One tap, no password</figcaption>
     </figure>
     <div id="loginAction"></div>
 </div>
@@ -1763,11 +1773,11 @@ async function showLogin() {
         // Came from a Subscribe button: remember it across the trip to Telegram and back, then land on the payment screen.
         try { localStorage.setItem('gc_pay', '1'); } catch (e) {}
         document.getElementById('loginTitle').textContent = 'Subscribe to GROUPCHAT';
-        document.getElementById('loginBlurb').innerHTML = 'Send <b>/site</b> to the bot and tap the link it replies with. You will land on the payment screen.';
+        document.getElementById('loginBlurb').innerHTML = 'Send <b>/app</b> to the bot and tap the button it replies with. You will land on the payment screen.';
     }
     if (new URLSearchParams(location.search).has('expired')) {
         document.getElementById('loginTitle').textContent = 'That link has expired';
-        document.getElementById('loginBlurb').innerHTML = 'Send <b>/site</b> to the bot for a fresh one.';
+        document.getElementById('loginBlurb').innerHTML = 'Send <b>/app</b> to the bot for a fresh one.';
     }
 
     const action = document.getElementById('loginAction');
