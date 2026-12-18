@@ -19,7 +19,10 @@ const PORT = Number(process.argv.includes('--cdp') ? process.argv[process.argv.i
 const SUF = PORT === 9334 ? '' : '-' + PORT;
 // --fill: no drops, fill every free slot from the wider pool (all accounts our traders cited, backtest misses)
 const FILL = process.argv.includes('--fill');
-const OWNER_BEFORE = Date.parse(PORT === 9334 ? '2026-12-14T14:00:00Z' : '2026-12-15T00:45:00Z');
+// --nograce: the 7-day grace of recently added accounts does not protect them (to make room for must-watch accounts, 2026-12-18)
+const NOGRACE = process.argv.includes('--nograce');
+// account 2: the owner's 16 picks came before the bulk fill of 2026-12-15 00:30 (that fill is Claude's, not his)
+const OWNER_BEFORE = Date.parse(PORT === 9334 ? '2026-12-14T14:00:00Z' : '2026-12-15T00:30:00Z');
 // the first bulk import (14:00-18:00 UTC on 2026-12-14) gets no 7-day grace; accounts rotated in later do
 const BULK_END = Date.parse('2026-12-14T18:00:00Z');
 const SKIP_F = path.join(DIR, 'rotation-skip.json');
@@ -67,10 +70,12 @@ const actBy = {}; for (const t of readJsonl('tweets.jsonl')) if (now - t.arrived
     const movers = []; for (const f of ['movers.json', 'movers-live.json']) { try { movers.push(...Object.keys(JSON.parse(fs.readFileSync(path.join(DIR, f), 'utf8')))); } catch {} }
     let bots = []; try { bots = JSON.parse(fs.readFileSync(path.join(DIR, 'scanners.json'), 'utf8')); } catch {}
     for (const h of bots) skip.add(h);
+    // 500k+ followers alert on their own (run.cjs vipWhy "mega account"): never dropped for a smaller one
+    let fol = {}; try { fol = JSON.parse(fs.readFileSync(path.join(DIR, 'followers.json'), 'utf8')); } catch {}
     const scored = subs.map(s => {
       const h = s.handle.toLowerCase(), c = cite[h];
       if (bots.includes(h) && Date.parse(s.createdAt) >= OWNER_BEFORE) return { h, prot: false, score: -100 };
-      const prot = must.includes(h) || movers.includes(h) || Date.parse(s.createdAt) < OWNER_BEFORE || proven.has(h) || sigBy[h] > 0 || (c && c.tr.size >= 2) || (Date.parse(s.createdAt) > BULK_END && now - Date.parse(s.createdAt) < 7 * DAY);
+      const prot = must.includes(h) || (fol[h] || 0) >= 500000 || movers.includes(h) || Date.parse(s.createdAt) < OWNER_BEFORE || proven.has(h) || sigBy[h] > 0 || (c && c.tr.size >= 2) || (!NOGRACE && Date.parse(s.createdAt) > BULK_END && now - Date.parse(s.createdAt) < 7 * DAY);
       return { h, prot, score: (sigBy[h] || 0) * 10 + (c ? c.tr.size * 3 + c.tok.size : 0) + Math.min(actBy[h] || 0, 20) / 10 + Math.log10((s.supportCount || 1) + 1) };
     });
     const droppable = scored.filter(s => !s.prot).sort((a, b) => a.score - b.score);
