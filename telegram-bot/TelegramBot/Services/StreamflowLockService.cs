@@ -164,7 +164,7 @@ public class StreamflowLockService : BackgroundService
             using var scope = _services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             if (send && await db.LockEvents.AnyAsync(e => e.Signature == sig, ct)) return;
-            var ev = await BuildAsync(sig, ct);
+            var ev = await BuildAsync(sig, ct, send ? e => ExportHub.Publish("lock", ExportHub.Lock(e, final: false)) : null);
             if (ev == null) return;
             if (!send) { _lastTest = ev; return; }
 
@@ -172,6 +172,7 @@ public class StreamflowLockService : BackgroundService
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateException) { return; }   // the other program's report of the same lock got there first
             LastLockAt = DateTime.UtcNow;
+            ExportHub.Publish("lock", ExportHub.Lock(ev));
             if (ev.SkipReason != null)
             {
                 Skipped++;
@@ -199,7 +200,9 @@ public class StreamflowLockService : BackgroundService
         return (ev, ev == null ? null : MessageText(ev));
     }
 
-    private async Task<LockEvent?> BuildAsync(string sig, CancellationToken ct)
+    // early: called once the lock itself is read (amount, % of supply, dates), before the market lookup, which can wait up to 20 s
+    // for DexScreener to list a brand-new pair; the export stream hands it out right away (the alert still waits)
+    private async Task<LockEvent?> BuildAsync(string sig, CancellationToken ct, Action<LockEvent>? early = null)
     {
         JsonElement? tx = null;
         for (var i = 0; i < 6 && tx == null; i++)
@@ -231,6 +234,7 @@ public class StreamflowLockService : BackgroundService
 
         var supply = await SupplyAsync(ev.Mint, ct);
         if (supply is > 0) ev.PercentSupply = Math.Round(ev.Amount / supply.Value * 100m, 6);
+        try { early?.Invoke(ev); } catch { /* the export must never break the alert */ }
 
         // A token with no market is nothing a trader can act on. New pairs can take a moment to show up on DexScreener.
         Market? market = null;

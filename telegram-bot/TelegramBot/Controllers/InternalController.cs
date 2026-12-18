@@ -133,6 +133,7 @@ public class InternalController : ControllerBase
         };
         _db.XMajorAlerts.Add(stored);
         await _db.SaveChangesAsync();
+        ExportHub.Publish("xmajor", ExportHub.XMajor(stored));
         _ = Task.Run(() => _telegram.SendXMajorAlertAsync(stored));   // to the users on Telegram, in the background: the sidecar gets its answer now
         _feed.PingXMajor();   // open feeds reload the X Major tab now, not at their next 2-minute refresh
         return Ok(new { ok = true });
