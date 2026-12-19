@@ -645,8 +645,23 @@ async function session(firstRun: boolean): Promise<void> {
     };
 
     // Never on an exact clock: each rotation comes 80-120% of the interval after the last one. A failed one is retried in 10 minutes.
+    // Never while the login token is about to be renewed (privy-token lives 1 h and is renewed shortly before it runs out): on
+    // 2026-12-18 23:44 a rotation opened its second page right then, both pages renewed the token at once, and pump.fun ended the
+    // login for good (only privy-session was left; fresh browsers kept getting 401 until someone logged in again).
+    const tokenLeftMs = async (): Promise<number | null> => {
+      try {
+        const c = (await context.cookies('https://pump.fun')).find((x) => x.name === 'privy-token');
+        return c && c.expires > 0 ? c.expires * 1000 - Date.now() : null;
+      } catch { return null; }
+    };
     const scheduleRotation = (ms: number) => {
       refreshTimer = setTimeout(async () => {
+        const left = await tokenLeftMs();
+        if (left !== null && left < 12 * 60_000) {
+          console.log(`${ts()} [rotate] postponed: the login token is renewed within ${Math.max(0, Math.round(left / 60_000))} min`);
+          scheduleRotation(Math.max(0, left) + 5 * 60_000);
+          return;
+        }
         const ok = await rotatePage('scheduled');
         scheduleRotation(ok ? PAGE_REFRESH_MS * (0.8 + Math.random() * 0.4) : 10 * 60_000);
       }, ms);
