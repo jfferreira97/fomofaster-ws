@@ -118,7 +118,10 @@ public class SourceWatchService : BackgroundService
             var alive = lastBeat is DateTime b && now - b <= TimeSpan.FromMinutes(3) &&
                         !(report != null && now - report.At < TimeSpan.FromMinutes(3) && report.State is "logged_out" or "no_connection");
             var from = lastEvent is DateTime le0 && le0 > backendStartedAt ? le0 : backendStartedAt;
-            return alive && now - from > s.Silence
+            // A stopped or logged-out sidecar is "held", not "ok": its silence goes on, so it must not send a "back" (2026-12-19: each
+            // fresh browser of a logged-out sidecar looked fine for a minute, the silence alarm fired, then "back" when it 401'd again).
+            if (!alive) return V("held");
+            return now - from > s.Silence
                 ? V("down", "silent", $"no {s.Site} {s.What} for {Left(now - from)} (normally never more than {s.Silence.TotalMinutes:0} min)", s.SilenceFix, from)
                 : V("ok");
         }
@@ -224,6 +227,8 @@ public class SourceWatchService : BackgroundService
                 else alarm.NextTryAt = now + RetryAfter;
                 continue;
             }
+
+            if (v.State == "held") continue;   // no news either way while its sidecar is down: that has its own alarm
 
             if (alarm != null && !alarm.BackPending)
             {

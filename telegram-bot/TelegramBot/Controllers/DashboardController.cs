@@ -387,7 +387,7 @@ public partial class DashboardController : ControllerBase
             var info = new Dictionary<string, string>();
             if (v.LoginExpiresAt is DateTime e)
                 info["Login"] = (v.LoginCookie != null ? $"cookie {v.LoginCookie}" : "30 days after the last login seen") + $" · until {DateTime.SpecifyKind(e, DateTimeKind.Utc).ToLocalTime():d MMM HH:mm}";
-            return new { name, label, state = v.State, summary, fix = v.Fix, tiles, recent = Array.Empty<object>(), info };
+            return new { name, label, state = v.State == "held" ? "idle" : v.State, summary, fix = v.Fix, tiles, recent = Array.Empty<object>(), info };   // held = its sidecar is down (own card)
         }
 
         static List<double> Lags(IEnumerable<(DateTime rec, DateTime? cr)> xs) =>
