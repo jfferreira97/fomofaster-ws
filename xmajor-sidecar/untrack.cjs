@@ -11,7 +11,7 @@ if (!/^\w{1,15}$/.test(h)) { console.log('usage: untrack.cjs <handle>'); process
     let pg;
     try {
       const b = await chromium.connectOverCDP('http://127.0.0.1:' + port);
-      pg = await b.contexts()[0].newPage();
+      pg = await b.contexts()[0].newPage(); await require('./tabs.cjs').register(pg, port);
       await pg.goto('https://axiom.trade/pulse', { waitUntil: 'domcontentloaded', timeout: 60000 });
       const s = await pg.evaluate(async (h) => { const r = await fetch('https://api.axiom.trade/social-tracker/remove', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ platform: 'twitter', handle: h }) }); return r.status; }, h);
       console.log(port, 'remove', s);

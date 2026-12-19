@@ -38,6 +38,7 @@ const snap = (p) => ({ mc: Math.round(p.marketCap || p.fdv || 0), liq: Math.roun
 
 let idx = R.loadIndex();
 setInterval(() => { idx = R.loadIndex(); }, 10 * 60e3);
+setInterval(() => { require('./tabs.cjs').sweep().catch(() => {}); }, 10 * 60e3);   // tabs left by killed helper scripts
 
 // ---------- what reaches a human ----------
 // only big accounts (>=50k followers, or proven in our data with >=10k), no RTs, no majors (>$20M or no mc),
