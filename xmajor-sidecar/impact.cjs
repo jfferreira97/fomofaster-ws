@@ -47,7 +47,7 @@ const aggregate = () => {
 (async () => {
   if (!todo.length) { log('nothing new; live movers', aggregate()); process.exit(0); }
   const b = await chromium.connectOverCDP('http://127.0.0.1:9334');
-  const pg = await b.contexts()[0].newPage();
+  const pg = await b.contexts()[0].newPage(); await require('./tabs.cjs').register(pg, 9334);
   const bye = async (c) => { await pg.close().catch(() => {}); process.exit(c); };
   process.on('SIGINT', () => bye(0)); process.on('SIGTERM', () => bye(0));
   try {
