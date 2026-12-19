@@ -313,20 +313,8 @@ app.MapPost("/test-bot", async (ITelegramService telegramService, long chatId) =
     }
 });
 
-// Auto-open dashboard in browser on startup
-var dashboardUrl = "http://localhost:8000/dashboard";
-try
-{
-    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-    {
-        FileName = dashboardUrl,
-        UseShellExecute = true
-    });
-    Console.WriteLine($"🚀 Dashboard opened at {dashboardUrl}");
-}
-catch (Exception ex)
-{
-    Console.WriteLine($"⚠️  Could not auto-open dashboard: {ex.Message}");
-}
+// The dashboard is no longer opened in a browser at startup: on the server every restart (deploys, the watchdog) added a tab,
+// and on 2026-12-19 the owner found 47 of them in one window.
+Console.WriteLine("Dashboard: http://localhost:8000/dashboard");
 
 app.Run();
