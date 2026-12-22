@@ -28,11 +28,13 @@ public static class TraderStudyRoster
 }
 
 // One of the two numbers a study trader is judged on: a follower who buys 2 s after the trader's first buy of a coin (A), or 2 s after
-// their callout (B), replayed with the rating's four exits on 1-second data only (live captures). Best = the exit that paid best, Shrunk
-// = Best pulled toward 0 by K calls, so 8 lucky calls do not decide anything.
-public record StudyMetric(int N, double? Best, string? BestWindow, double? Shrunk, double? JumpMed, double? Hit2x, int Days = 0)
+// their callout (B), on live 1-second captures only. What counts is the multiple: the highest price in the 24 h after that entry.
+// Hit2x/3x/5x = share of the calls that got there, PeakMed = the median multiple.
+public record StudyMetric(int N, double? Hit2x, double? Hit3x, double? Hit5x, double? PeakMed, double? JumpMed, int Days = 0)
 {
     public bool Qualified => N >= TraderStudyService.MinCalls && Days >= TraderStudyService.MinDays;
+    public bool Good => Qualified && (Hit2x >= TraderStudyService.Pass2x || Hit3x >= TraderStudyService.Pass3x);
+    public bool Bad => Qualified && Hit2x < TraderStudyService.Fail2x && Hit3x < TraderStudyService.Fail3x;
 }
 
 public record StudyTraderView(int Id, string Handle, string? State, DateTime? StartedAt, DateTime? EndedAt, string? Note,
@@ -58,16 +60,16 @@ public class TraderStudyService : BackgroundService
     private const int Cap = 150;
     private const int DailyAdds = 30;
     private static readonly TimeSpan Cooldown = TimeSpan.FromDays(30);   // a dismissed trader can be picked again after this, from zero
-    private const double PassBest = 0.05;       // the best exit must make 5%+ per call from the +2 s entry...
-    private const double K = 12;                // ...and stay positive after shrinking toward 0 by 12 calls
-    private const double FailShrunk = -0.02;    // a metric with enough calls below this sinks the trader even if the other is good
+    // Share of calls that reach 2x / 3x within 24 h of the +2 s entry. Our own traders with 15+ live calls (2026-12-22): typical 34% / 18%,
+    // best quarter 39% / 23%, worst quarter 29% / 12%. Passing = like our best quarter on either; failing = clearly below typical on both.
+    public const double Pass2x = 0.40, Pass3x = 0.25;
+    public const double Fail2x = 0.30, Fail3x = 0.15;
     private static readonly TimeSpan MaxStudy = TimeSpan.FromDays(21);
     private static readonly TimeSpan Inactive = TimeSpan.FromDays(5);
     private const string LastFillKey = "TraderStudyLastFillAt";
     private const string Api = "https://frontend-api-v3.pump.fun";
     private const string SolanaMain = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
 
-    private static readonly string[] Windows = { "15m", "1h", "4h", "24h" };
     private static readonly Regex DevBio = new(@"\$[A-Za-z]{2,}|\bdev\b|founder|\bceo\b|creator|building|launch|my (coin|token)|ca:|pump\.fun/coin", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private readonly IServiceProvider _services;
@@ -335,25 +337,17 @@ public class TraderStudyService : BackgroundService
 
     public static StudyMetric Metric(IEnumerable<CallOutcome> rows)
     {
-        var live = rows.Where(c => c.Status == CallOutcomeStatus.Ok && c.EntryMode == "1s").ToList();
+        var live = rows.Where(c => c.Status == CallOutcomeStatus.Ok && c.EntryMode == "1s" && c.Pk24h != null).ToList();
         if (live.Count == 0) return new StudyMetric(0, null, null, null, null, null);
-        double? best = null; string? win = null;
-        foreach (var w in Windows)
-        {
-            var vals = live.Select(c => w switch { "15m" => c.EvQuick, "1h" => c.EvScalp, "4h" => c.EvFlip, _ => c.EvRunner })
-                .Where(v => v != null).Select(v => v!.Value).ToList();
-            if (vals.Count == 0) continue;
-            var avg = vals.Average();
-            if (best == null || avg > best) { best = avg; win = w; }
-        }
-        var gaps = live.Where(c => c.FollowGap != null).Select(c => c.FollowGap!.Value).OrderBy(v => v).ToList();
-        return new StudyMetric(live.Count, best, win, best == null ? null : best * live.Count / (live.Count + K),
-            gaps.Count > 0 ? gaps[(gaps.Count - 1) / 2] : null, live.Count(c => c.Pk24h >= 2) / (double)live.Count,
+        double Hit(double x) => live.Count(c => c.Pk24h >= x) / (double)live.Count;
+        double? Median(IEnumerable<double> v) { var s = v.OrderBy(x => x).ToList(); return s.Count > 0 ? s[(s.Count - 1) / 2] : null; }
+        return new StudyMetric(live.Count, Hit(2), Hit(3), Hit(5), Median(live.Select(c => c.Pk24h!.Value)),
+            Median(live.Where(c => c.FollowGap != null).Select(c => c.FollowGap!.Value)),
             live.Select(c => c.CalledAt.Date).Distinct().Count());
     }
 
     private static string Fmt(StudyMetric m) => m.N == 0 ? "0 live calls"
-        : $"{m.N} live calls over {m.Days} d, best exit {m.BestWindow} {m.Best * 100:+0;-0}%/call (shrunk {m.Shrunk * 100:+0.0;-0.0}%), jump in 2 s {m.JumpMed * 100:0}%, 2x {m.Hit2x * 100:0}%";
+        : string.Create(CultureInfo.InvariantCulture, $"{m.N} live calls over {m.Days} d, within 24 h: 2x {m.Hit2x * 100:0}%, 3x {m.Hit3x * 100:0}%, 5x {m.Hit5x * 100:0}%, median peak {m.PeakMed:0.0}x, jump in 2 s {m.JumpMed * 100:0}%");
 
     // Pass or dismiss each study trader on what was replayed so far. Runs inside the categorizer's run, on its context.
     public async Task<string> EvaluateAsync(AppDbContext db, CancellationToken ct)
@@ -374,12 +368,12 @@ public class TraderStudyService : BackgroundService
             var qualified = new[] { a, b }.Where(m => m.Qualified).ToList();
             var age = now - (t.StudyStartedAt ?? t.FirstSeenAt);
             string? verdict = null;
-            if (qualified.Any(m => m.Best >= PassBest && m.Shrunk > 0) && !qualified.Any(m => m.Shrunk < FailShrunk))
+            if (qualified.Any(m => m.Good) && !qualified.Any(m => m.Bad))
                 verdict = TraderStudyStates.Passed;
-            else if (qualified.Count > 0 && qualified.All(m => m.Shrunk <= 0))
+            else if (qualified.Count > 0 && qualified.All(m => m.Bad))
                 verdict = TraderStudyStates.Dismissed;
-            else if (age >= MaxStudy && !qualified.Any(m => m.Best >= PassBest && m.Shrunk > 0))
-                verdict = TraderStudyStates.Dismissed;   // two weeks without enough live calls, or a split verdict that never resolved
+            else if (age >= MaxStudy)
+                verdict = TraderStudyStates.Dismissed;   // three weeks without enough live calls, in between, or a split verdict that never resolved
             else if (age >= Inactive && mine.Count == 0)
                 verdict = TraderStudyStates.Dismissed;   // nothing at all from them in five days
             if (verdict == null) continue;

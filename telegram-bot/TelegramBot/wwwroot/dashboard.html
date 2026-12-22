@@ -948,7 +948,7 @@
                             </thead>
                             <tbody id="studyTableBody"><tr><td colspan="7" class="muted">Loading…</td></tr></tbody>
                         </table>
-                        <div class="hint" style="margin-top:12px;">Hidden from users the whole time: no alerts, lists, categories or trending. A call counts once its 24 h are over and the daily re-rate has replayed it on live 1-second trades (follower in 2 s after the trader). The best of the four exits per metric is shown, with the jump: how far the price ran in those 2 s. A metric gives a verdict only with 15+ live calls spread over 4+ different days. <b>Passes</b> when one makes 5%+ per call (and stays positive after shrinking for small samples) and neither is clearly losing. <b>Dismissed</b> when every metric with a verdict is at or below zero, after 21 days without one, or after 5 days with nothing at all; a dismissed trader can be picked again after 30 days, counting from zero. A user adding one takes it out of the study at once.</div>
+                        <div class="hint" style="margin-top:12px;">Hidden from users the whole time: no alerts, lists, categories or trending. A call counts once its 24 h are over and the daily re-rate has replayed it on live 1-second trades (follower in 2 s after the trader). Shown per metric: the share of calls that reached 2x and 3x within 24 h of that entry, and the jump: how far the price ran in those 2 s. A metric gives a verdict only with 15+ live calls spread over 4+ different days. <b>Passes</b> when 40%+ of the calls make 2x or 25%+ make 3x, and the other metric is not a clear fail. <b>Dismissed</b> when every metric with a verdict is under 30% at 2x and under 15% at 3x, after 21 days without passing, or after 5 days with nothing at all; a dismissed trader can be picked again after 30 days, counting from zero. A user adding one takes it out of the study at once.</div>
                     </div>
                 </div>
             </div>
@@ -2371,11 +2371,11 @@
         }
         function stMetric(m, min, live) {
             const n = m.n || 0, pct = Math.min(100, Math.round(100 * n / min));
-            const ev = m.best == null ? '' : '<span class="ev ' + (m.best >= 0 ? 'pos' : 'neg') + '" title="shrunk for the sample: ' + (m.shrunk * 100).toFixed(1) + '%">' + (m.best >= 0 ? '+' : '') + (m.best * 100).toFixed(0) + '%/call</span> <span class="sub">' + stEsc(m.bestWindow) + ' exit</span>';
+            const ev = m.hit2x == null ? '' : '<span class="ev ' + (m.good ? 'pos' : m.bad ? 'neg' : '') + '">2x ' + Math.round(m.hit2x * 100) + '% · 3x ' + Math.round(m.hit3x * 100) + '%</span> <span class="sub">within 24 h</span>';
             const bits = [];
             if (n > 0) bits.push((m.days || 0) + '/' + (window.__stMinDays || 4) + ' days');
+            if (m.hit5x != null) bits.push('5x ' + Math.round(m.hit5x * 100) + '%', 'median peak ' + m.peakMed.toFixed(1) + 'x');
             if (m.jumpMed != null) bits.push('jump ' + (m.jumpMed * 100).toFixed(0) + '%');
-            if (m.hit2x != null && n > 0) bits.push('2x ' + Math.round(m.hit2x * 100) + '%');
             bits.push(live);
             return '<div class="st-m"><div class="top"><span class="n">' + n + '/' + min + '</span>' + ev + '</div>'
                 + '<div class="st-bar' + (n >= min ? ' done' : '') + '"><i style="width:' + pct + '%"></i></div>'
