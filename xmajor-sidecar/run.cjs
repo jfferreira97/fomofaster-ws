@@ -573,24 +573,29 @@ async function onAxiomFrame(raw) {
 }
 
 let lastAxiomFrame = Date.now();
-// Two Axiom accounts, two X lists: 9334 = account 1 (500 slots, its Chrome is shared with other local tools),
-// 9335 = account 2 (1000 slots, its own Chrome profile in AXIOM2_PROFILE, started here if missing).
+// Two Axiom accounts, two X lists: 9334 = account 1 (500 slots, its Chrome is shared with other local tools), 9335 = account 2
+// (1000 slots). Each has a Chrome profile of its own, in AXIOM1_PROFILE and AXIOM2_PROFILE, and its Chrome is started here if missing.
 const ACCOUNTS = [9334, 9335];
 const lastFrame = {};
 async function cdpUp(port) { try { return (await fetch('http://127.0.0.1:' + port + '/json/version', { signal: AbortSignal.timeout(3000) })).ok; } catch { return false; } }
-async function ensureChrome2() {
-  if (await cdpUp(9335)) return true;
-  if (!process.env.AXIOM2_PROFILE) return false;
-  log('starting the Chrome of Axiom account 2');
-  require('child_process').spawn('C:/Program Files/Google/Chrome/Application/chrome.exe', ['--user-data-dir=' + process.env.AXIOM2_PROFILE, '--remote-debugging-port=9335', '--no-first-run', '--no-default-browser-check', '--start-minimized', 'about:blank'], { detached: true, stdio: 'ignore' }).unref();
-  for (let i = 0; i < 20; i++) { await new Promise(r => setTimeout(r, 1500)); if (await cdpUp(9335)) return true; }
-  return false;
+const CHROMES = {
+  9334: { profile: process.env.AXIOM1_PROFILE, flags: ['--remote-debugging-address=127.0.0.1', '--start-maximized', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'] },
+  9335: { profile: process.env.AXIOM2_PROFILE, flags: ['--start-minimized'] },
+};
+// false when it is not up and has no profile to start it from; an error when it does not come up (connect() tries again)
+async function ensureChrome(port) {
+  if (await cdpUp(port)) return true;
+  const { profile, flags } = CHROMES[port]; if (!profile) return false;
+  log('starting the Chrome of Axiom account ' + (port === 9334 ? 1 : 2));
+  require('child_process').spawn('C:/Program Files/Google/Chrome/Application/chrome.exe', ['--user-data-dir=' + profile, '--remote-debugging-port=' + port, '--no-first-run', '--no-default-browser-check', ...flags, 'about:blank'], { detached: true, stdio: 'ignore' }).unref();
+  for (let i = 0; i < 20; i++) { await new Promise(r => setTimeout(r, 1500)); if (await cdpUp(port)) return true; }
+  throw new Error('its Chrome did not start');
 }
 async function axiom(port = 9334) {
-  if (port === 9335 && !(await ensureChrome2())) { log('account 2 Chrome did not start'); return; }
+  if (!(await ensureChrome(port))) { log('axiom ' + port + ' has no Chrome and no profile set, left out'); return; }
   const b = await chromium.connectOverCDP('http://127.0.0.1:' + port);
   lastFrame[port] = Date.now();
-  // Axiom Chrome gone (it is started again from outside): exit and let the supervisor start us again
+  // Axiom Chrome gone: exit, the supervisor starts us again and we start that Chrome
   b.on('disconnected', () => { log('axiom chrome ' + port + ' disconnected, exiting'); process.exit(1); });
   const ctx = b.contexts()[0];
   let page = null;
@@ -674,12 +679,12 @@ async function checkMarkets() {
 (async () => {
   // signals from earlier runs keep being followed up
   try { for (const s of JSON.parse(fs.readFileSync(path.join(DIR, 'signals-state.json'), 'utf8'))) signals.set(s.who + '|' + s.address, s); } catch {}
-  // an Axiom Chrome that is not up yet (the 9334 one is started from outside, which takes a minute): try again every 2 min
+  // an Axiom Chrome that does not come up: try again every 2 min
   const connect = async (port, n = 0) => {
     try { await axiom(port) } catch (e) {
       log('axiom', port, 'failed', e.message.split('\n')[0]);
       // account 2's Chrome can hang: it answers /json/version but never lets a client attach (seen 2026-12-15).
-      // After 3 tries, close that Chrome only (its login is on disk in the profile); ensureChrome2 starts it again.
+      // After 3 tries, close that Chrome only (its login is on disk in the profile); ensureChrome starts it again.
       if (port === 9335 && n === 2 && await cdpUp(9335)) {
         log('axiom 9335 is up but hung, restarting that Chrome');
         try { require('child_process').execSync(`powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name='chrome.exe'\\" | Where-Object { $_.CommandLine -match '${String(process.env.AXIOM2_PROFILE || '#none#').split(/[\\/]/).pop()}' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"`, { timeout: 20000 }); } catch {}
