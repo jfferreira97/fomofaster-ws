@@ -26,6 +26,9 @@ deploy/Caddyfile*
 # Per-trader scores and stats are product data; generated locally, not published
 telegram-bot/TelegramBot/Intel/trader-intel.json
 
+# full text of old trades, moved out of the database
+telegram-bot/TelegramBot/event-archive/
+
 # pump sidecar runtime logs (latency trail, followed traders' trades)
 pump-ws-sidecar/logs/
 candle-profile/

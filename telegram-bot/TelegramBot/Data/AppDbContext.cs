@@ -270,9 +270,6 @@ public class AppDbContext : DbContext
             // Index for finding messages by NotificationId (for editing)
             entity.HasIndex(e => e.NotificationId);
 
-            // Index for cleanup queries
-            entity.HasIndex(e => e.SentAt);
-
             // Configure relationship
             entity.HasOne(e => e.Notification)
                 .WithMany()

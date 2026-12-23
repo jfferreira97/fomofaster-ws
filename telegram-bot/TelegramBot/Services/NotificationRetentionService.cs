@@ -23,6 +23,11 @@ public class NotificationRetentionService : BackgroundService
     // and reposts (the trader ratings' input, ~1.5 MB a day) are kept.
     private static readonly TimeSpan PumpTradeRetention = TimeSpan.FromDays(90);
 
+    // The full text of a trade leaves the database for a compressed file after this long (EventArchive). Before the 90 days
+    // above, so nothing is deleted without having been archived.
+    private static readonly TimeSpan FullTradeTextRetention = TimeSpan.FromDays(30);
+    private const string ArchiveDir = "event-archive";
+
     private readonly IServiceProvider _serviceProvider;
     private readonly ILogger<NotificationRetentionService> _logger;
 
@@ -47,13 +52,16 @@ public class NotificationRetentionService : BackgroundService
                 _logger.LogError(ex, "Error during notification retention purge");
             }
 
+            // a purge after a failed archive would lose what was never archived, so the two go together
             try
             {
+                await ArchiveOldTradesAsync(stoppingToken);
                 await PurgeOldPumpTradesAsync(stoppingToken);
             }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error during pump trade retention purge");
+                _logger.LogError(ex, "Error during trade archive or pump trade retention purge");
             }
 
             try { await Task.Delay(RunInterval, stoppingToken); } catch (OperationCanceledException) { break; }
@@ -90,6 +98,15 @@ public class NotificationRetentionService : BackgroundService
 
         if (totalDeleted > 0)
             _logger.LogInformation("Notification retention: purged {Count} notification(s) older than {Cutoff:u}", totalDeleted, cutoff);
+    }
+
+    private async Task ArchiveOldTradesAsync(CancellationToken ct)
+    {
+        using var scope = _serviceProvider.CreateScope();
+        var connectionString = scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.GetConnectionString()!;
+        var archived = await new EventArchive(connectionString, ArchiveDir, TimeSpan.FromMilliseconds(200)).RunAsync(DateTime.UtcNow - FullTradeTextRetention, ct);
+        if (archived > 0)
+            _logger.LogInformation("Trade archive: full text of {Count} trade(s) moved to {Dir}", archived, ArchiveDir);
     }
 
     // Oldest first through the Kind index in Id order (Ids follow ReceivedAt, checked on the live table), so it reads only

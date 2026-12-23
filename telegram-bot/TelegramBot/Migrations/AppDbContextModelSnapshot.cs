@@ -739,8 +739,6 @@ namespace TelegramBot.Migrations
 
                     b.HasIndex("NotificationId");
 
-                    b.HasIndex("SentAt");
-
                     b.ToTable("SentMessages");
                 });
 
