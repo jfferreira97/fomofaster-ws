@@ -19,7 +19,7 @@ const PORT = Number(process.argv.includes('--cdp') ? process.argv[process.argv.i
 const SUF = PORT === 9334 ? '' : '-' + PORT;
 // --fill: no drops, fill every free slot from the wider pool (all accounts our traders cited, backtest misses)
 const FILL = process.argv.includes('--fill');
-// --nograce: the 7-day grace of recently added accounts does not protect them (to make room for must-watch accounts, 2026-12-18)
+// --nograce: the 7-day grace of recently added accounts does not protect them (to make room for fixed accounts, 2026-12-18)
 const NOGRACE = process.argv.includes('--nograce');
 // account 2: the owner's 16 picks came before the bulk fill of 2026-12-15 00:30 (that fill is Claude's, not his)
 const OWNER_BEFORE = Date.parse(PORT === 9334 ? '2026-12-14T14:00:00Z' : '2026-12-15T00:30:00Z');
@@ -27,7 +27,7 @@ const OWNER_BEFORE = Date.parse(PORT === 9334 ? '2026-12-14T14:00:00Z' : '2026-1
 const BULK_END = Date.parse('2026-12-14T18:00:00Z');
 const SKIP_F = path.join(DIR, 'rotation-skip.json');
 const skip = new Set(fs.existsSync(SKIP_F) ? JSON.parse(fs.readFileSync(SKIP_F, 'utf8')) : ['grok']);
-// accounts the owner untracked by hand (Telegram button / untrack.cjs): never added again, not even as must-watch or mover
+// accounts the owner untracked by hand (Telegram button / untrack.cjs): never added again, not even as fixed or mover
 try { for (const h of JSON.parse(fs.readFileSync(path.join(DIR, 'untracked.json'), 'utf8'))) skip.add(h); } catch {}
 const LINK = /(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/status\/(\d{10,22})/g;
 
@@ -64,11 +64,10 @@ const actBy = {}; for (const t of readJsonl('tweets.jsonl')) if (now - t.arrived
     for (const f of fs.readdirSync(DIR).filter(f => /^axiom-subs(-\d+)?\.json$/.test(f) && f !== 'axiom-subs' + SUF + '.json')) { try { for (const h of JSON.parse(fs.readFileSync(path.join(DIR, f), 'utf8'))) watched.add(h); } catch {} }
 
     // scanner / launcher bots (detected by run.cjs: mostly-CA posts, many a day) post what already moves: first out, never back
-    // must-watch.json: top-tier ecosystem accounts (chain / launchpad / founders): always on the list, first in, never out
-    let must = []; try { must = JSON.parse(fs.readFileSync(path.join(DIR, 'must-watch.json'), 'utf8')).map(h => h.toLowerCase()); } catch {}
-    // max-bid.json: accounts that keep their place on the list, nothing else: whether they alert is still up to run.cjs
-    try { must = [...new Set([...must, ...JSON.parse(fs.readFileSync(path.join(DIR, 'max-bid.json'), 'utf8')).map(h => h.toLowerCase())])]; } catch {}
-    // proven market movers (movers-study.cjs on traders' citations, impact.cjs on everything run.cjs saw): kept and added like must-watch
+    // max-bid.json: the fixed accounts (chains, launchpads, founders...): always on the list, first in, never out
+    const must = require('./fixed-list.cjs').fixedAccounts();
+    if (!must) throw new Error('no list of fixed accounts: rotating now could drop them');
+    // proven market movers (movers-study.cjs on traders' citations, impact.cjs on everything run.cjs saw): kept and added like fixed
     const movers = []; for (const f of ['movers.json', 'movers-live.json']) { try { movers.push(...Object.keys(JSON.parse(fs.readFileSync(path.join(DIR, f), 'utf8')))); } catch {} }
     let bots = []; try { bots = JSON.parse(fs.readFileSync(path.join(DIR, 'scanners.json'), 'utf8')); } catch {}
     for (const h of bots) skip.add(h);
@@ -88,7 +87,7 @@ const actBy = {}; for (const t of readJsonl('tweets.jsonl')) if (now - t.arrived
       .sort((a, b) => hot(b[1]) - hot(a[1]) || b[1].tr.size - a[1].tr.size || b[1].tok.size - a[1].tok.size || b[1].last - a[1].last)
       .map(([h, o]) => ({ h, why: (hot(o) ? 'hot, ' : '') + o.tr.size + ' traders / ' + o.tok.size + ' tokens' }));
     for (const h of movers) if (!watched.has(h) && !skip.has(h) && !cands.some(c => c.h === h)) cands.unshift({ h, why: 'market mover' });
-    for (const h of must.slice().reverse()) if (!watched.has(h) && !skip.has(h) && !cands.some(c => c.h === h)) cands.unshift({ h, why: 'must-watch' });
+    for (const h of must.slice().reverse()) if (!watched.has(h) && !skip.has(h) && !cands.some(c => c.h === h)) cands.unshift({ h, why: 'fixed' });
     for (const h of top) if (!watched.has(h) && !skip.has(h) && !cands.some(c => c.h === h)) cands.push({ h, why: 'axiom top-tracked' });
 
     if (FILL) {

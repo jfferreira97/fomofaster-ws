@@ -1,5 +1,5 @@
 // node xmajor-sidecar/track.cjs <handle> [handle...]  — puts accounts on the Axiom X lists by hand (the opposite of untrack.cjs):
-// fills free slots on account 2 (CDP 9335) first, then account 1 (9334). Add them to must-watch.json too so rotation keeps them.
+// fills free slots on account 2 (CDP 9335) first, then account 1 (9334). Add them to max-bid.json too so rotation keeps them.
 // Works in the axiom.trade tab already open in each Chrome (axiom-cdp.cjs), never opens or closes one.
 const { axiomPage } = require('./axiom-cdp.cjs');   // raw CDP: Playwright's connectOverCDP hangs on the Axiom Chromes
 const fs = require('fs');

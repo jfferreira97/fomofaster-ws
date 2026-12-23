@@ -75,19 +75,20 @@ R.setProfileFn(xProfile);
 let supCache = { at: 0, m: {} };
 // Major-account bar (30k followers alone
 // lets in paid callers and projects' own accounts). Reach that the trenches actually watch:
-//   the must-watch list; an account whose posts moved existing tokens at least twice (movers*.json);
+//   the fixed list (max-bid.json); an account whose posts moved existing tokens at least twice (movers*.json);
 //   30k+ followers AND 1000+ Axiom traders tracking it; 100k+ followers AND 400+ trackers; or 500k+ followers.
 // On the 38 alerts of 2026-12-14/15 this keeps toly, solana, jessepollak, degeneratenews, whaleinsider and drops every
 // account the owner untracked by hand.
+const { fixedAccounts } = require('./fixed-list.cjs');
 function vipWhy(h, f = followers[h] || 0) {
   if (Date.now() - supCache.at > 600e3) { try { supCache = { at: Date.now(), m: JSON.parse(fs.readFileSync(path.join(DIR, 'axiom-support.json'), 'utf8')) }; } catch { supCache.at = Date.now(); } }
   const tr = supCache.m[h] || 0;
-  let must = [], movers = {};
-  try { must = JSON.parse(fs.readFileSync(path.join(DIR, 'must-watch.json'), 'utf8')).map(x => x.toLowerCase()); } catch {}
+  const must = fixedAccounts() || [];
+  let movers = {};
   try { movers = JSON.parse(fs.readFileSync(path.join(DIR, 'movers.json'), 'utf8')); } catch {}
   try { movers = { ...JSON.parse(fs.readFileSync(path.join(DIR, 'movers-live.json'), 'utf8')), ...movers }; } catch {}
   // must-watch-notes.json: who the account is ("President @ Solana Foundation · via Grok"), shown in the admin copy only
-  if (must.includes(h)) { try { const n = JSON.parse(fs.readFileSync(path.join(DIR, 'must-watch-notes.json'), 'utf8'))[h]; if (n) return n; } catch {} return 'must-watch'; }
+  if (must.includes(h)) { try { const n = JSON.parse(fs.readFileSync(path.join(DIR, 'must-watch-notes.json'), 'utf8'))[h]; if (n) return n; } catch {} return 'fixed account'; }
   if (movers[h] && movers[h].events >= 2) return 'moved ' + movers[h].events + ' tokens before';
   if (f >= 500000) return 'mega account';
   if (f >= 100000 && tr >= 400) return 'big, tracked by ' + tr + ' Axiom traders';
