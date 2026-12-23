@@ -33,7 +33,7 @@ public static class TraderStudyRoster
 public record StudyMetric(int N, double? Hit2x, double? Hit3x, double? Hit5x, double? PeakMed, double? JumpMed, int Days = 0)
 {
     public bool Qualified => N >= TraderStudyService.MinCalls && Days >= TraderStudyService.MinDays;
-    public bool Good => Qualified && (Hit2x >= TraderStudyService.Pass2x || Hit3x >= TraderStudyService.Pass3x);
+    public bool Good => Qualified && Hit2x >= TraderStudyService.Pass2x && Hit3x >= TraderStudyService.Pass3x;
     public bool Bad => Qualified && Hit2x < TraderStudyService.Fail2x && Hit3x < TraderStudyService.Fail3x;
 }
 
@@ -51,21 +51,26 @@ public record StudyTraderView(int Id, string Handle, string? State, DateTime? St
 //   - Evaluate, daily inside the categorizer run (after the replays, before the rating), so a trader who passes is rated that same run.
 public class TraderStudyService : BackgroundService
 {
-    // A verdict needs 15+ live calls spread over 4+ different days: one good or bad day decides nothing.
-    public const int MinCalls = 15;
+    // A verdict needs 30+ live calls spread over 4+ different days. With 15 calls and either mark enough, a simulated typical trader
+    // passed about half the time by luck; with 30 and both marks, about one in five (2026-12-23).
+    public const int MinCalls = 30;
     public const int MinDays = 4;
     private const int MinCallouts30 = 8;        // pump.fun activity to be picked at all (callouts in 30 days)
     // How many at once: bounded by the daily replay (each live call costs a candle fetch in the categorizer run, which is paced by
-    // pump.fun's rate limit) and by what our one pump.fun account follows. 150 x ~3 calls a day roughly doubles today's replay load.
-    private const int Cap = 150;
+    // pump.fun's rate limit) and by what our one pump.fun account follows. A study trader makes ~5 calls a day; the
+    // run replays ~230 calls an hour and starts 24 h after the last one ended, so at 250 a full cycle takes about 40 h.
+    private const int Cap = 250;
     private const int DailyAdds = 30;
     private static readonly TimeSpan Cooldown = TimeSpan.FromDays(30);   // a dismissed trader can be picked again after this, from zero
     // Share of calls that reach 2x / 3x within 24 h of the +2 s entry. Our own traders with 15+ live calls (2026-12-22): typical 34% / 18%,
-    // best quarter 39% / 23%, worst quarter 29% / 12%. Passing = like our best quarter on either; failing = clearly below typical on both.
+    // best quarter 39% / 23%, worst quarter 29% / 12%. Passing = like our best quarter on both; failing = clearly below typical on both.
     public const double Pass2x = 0.40, Pass3x = 0.25;
     public const double Fail2x = 0.30, Fail3x = 0.15;
     private static readonly TimeSpan MaxStudy = TimeSpan.FromDays(21);
     private static readonly TimeSpan Inactive = TimeSpan.FromDays(5);
+    // After a week with fewer calls than this on either metric, 30 will not come within MaxStudy: the place goes to someone else.
+    private static readonly TimeSpan SlowAfter = TimeSpan.FromDays(7);
+    private const int SlowCalls = 7;
     private const string LastFillKey = "TraderStudyLastFillAt";
     private const string Api = "https://frontend-api-v3.pump.fun";
     private const string SolanaMain = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
@@ -346,6 +351,10 @@ public class TraderStudyService : BackgroundService
             live.Select(c => c.CalledAt.Date).Distinct().Count());
     }
 
+    // Calls that count or still can: on Solana (the only chain with live captures), waiting or replayed on one.
+    private static int Usable(List<CallOutcome> rows, string kind) =>
+        rows.Count(c => c.Kind == kind && c.NetworkId == 1399811149 && (c.Status == CallOutcomeStatus.Pending || c.EntryMode == "1s"));
+
     private static string Fmt(StudyMetric m) => m.N == 0 ? "0 live calls"
         : string.Create(CultureInfo.InvariantCulture, $"{m.N} live calls over {m.Days} d, within 24 h: 2x {m.Hit2x * 100:0}%, 3x {m.Hit3x * 100:0}%, 5x {m.Hit5x * 100:0}%, median peak {m.PeakMed:0.0}x, jump in 2 s {m.JumpMed * 100:0}%");
 
@@ -376,6 +385,8 @@ public class TraderStudyService : BackgroundService
                 verdict = TraderStudyStates.Dismissed;   // three weeks without enough live calls, in between, or a split verdict that never resolved
             else if (age >= Inactive && mine.Count == 0)
                 verdict = TraderStudyStates.Dismissed;   // nothing at all from them in five days
+            else if (age >= SlowAfter && qualified.Count == 0 && Math.Max(Usable(mine, "buy"), Usable(mine, "callout")) < SlowCalls)
+                verdict = TraderStudyStates.Dismissed;   // too few calls to ever reach a verdict
             if (verdict == null) continue;
 
             var why = $"{verdict} {now:yyyy-MM-dd}: A (2 s after first buy) {Fmt(a)}; B (2 s after callout) {Fmt(b)}";
