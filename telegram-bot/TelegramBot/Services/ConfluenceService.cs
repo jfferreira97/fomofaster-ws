@@ -205,6 +205,8 @@ public class ConfluenceService : BackgroundService
         var isSell = evt.Type is "swap_sell" or "swap_withdraw" or "transfer_out";
         var isCallout = evt.Type == "callout";
         if (!isBuy && !isSell && !isCallout) return;
+        // Network 0 without a market cap is a perp (BTC, ZEC) or a prediction market, not a coin. Coins on Sui or Starknet also come as 0, but with one.
+        if (evt.NetworkId == 0 && evt.MarketCap is not > 0) return;
 
         _windows.TryGetValue(evt.TokenAddress, out var window);
         if (window != null && window.ExpiresAt <= now)
