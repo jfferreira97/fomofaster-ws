@@ -9,7 +9,7 @@ main.art h1 i{color:var(--green)}
 .cta{margin:28px 0 8px;padding:14px 22px;font-size:16px}
 .cta-sm{padding:9px 16px;font-size:14.5px}
 .cta:hover,.cta-sm:hover{background:#7ae6a0}
-main.art h2{font-family:'Instrument Serif','Times New Roman',serif;font-weight:400;font-size:34px;letter-spacing:-.01em;margin:44px 0 6px}
+main.art h2{font-family:'Instrument Serif','Times New Roman',serif;font-weight:400;font-size:34px;letter-spacing:-.01em;line-height:1.15;margin:44px 0 6px}
 main.art p,main.art li{font-size:17.5px}
 main.art ul{margin-left:20px}
 main.art li{margin-top:9px}
@@ -26,3 +26,4 @@ details p{padding:0 0 18px;margin:0}
 header .in{display:flex;align-items:center;justify-content:space-between}
 @media(max-width:560px){main.art p,main.art li{font-size:16.5px}.cta{display:block;text-align:center}}
 .navr{display:flex;align-items:center;gap:22px}.nl{color:var(--dim);text-decoration:none;font-size:15px;font-weight:500;transition:color .15s}.nl:hover{color:var(--ink,#ecebe6)}@media(max-width:520px){.navr{gap:14px}.nl{font-size:14px}}@media(max-width:430px){.nl{display:none}}
+@media(max-width:360px){header .in{gap:12px}header .cta-sm{font-size:13px;line-height:1.3;text-align:center}}

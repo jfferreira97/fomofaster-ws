@@ -527,6 +527,26 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
 @media(max-width:360px){.top{gap:4px;padding-left:6px;padding-right:6px}.ibtn{width:26px}.tsel{padding:0 5px;gap:5px}}
 @media(max-width:340px){.tabs{padding:0 3px}.tab{padding:9px 3px 10px;font-size:12px;gap:3px}}
 @media(max-width:330px){.brand{display:none}.gc-nav a{padding:0 6px}.gc-nav .dot{left:15px}}
+/* phones: the ticker was squeezed to a letter or nothing. Narrower gaps and trader column, and the coin takes an empty amount / fold cell. */
+@media(max-width:440px){
+  .thead,.dsk{grid-template-columns:26px min(var(--trw,90px),27vw) minmax(0,1fr) 20px 46px 46px;column-gap:4px}
+  .r:not(.xmr):not(.fire) .dsk:has(>.c-am:empty)>.c-tk,.r:not(.xmr):not(.fire) .dsk:not(:has(>.c-tx>.tg))>.c-tk{grid-column:3 / span 2}
+  .r:not(.xmr):not(.fire) .dsk:has(>.c-tx>.tg):has(>.c-am:empty)>.c-am,.r:not(.xmr):not(.fire) .dsk:not(:has(>.c-tx>.tg))>.c-tx{display:none}
+  .r:not(.xmr) .dsk>.c-mc{grid-column:6}
+  /* a trending row has no single trader: the coin starts in that column, so its chip does not sit under the fold button */
+  .r.fire .dsk>.c-tr:not([data-tr]){display:none}
+  .r.fire .dsk>.c-tr:not([data-tr])+.c-tk{grid-column:2 / span 2}
+  .r.fire .dsk>.c-tr:not([data-tr])~.c-am:empty{display:block}
+}
+@media(max-width:340px){.r:not(.xmr) .dsk .c-tk .coin{display:none}}
+@media(max-width:392px){.tabs .tab{padding-left:3px;padding-right:3px;gap:3px;font-size:12.5px}}   /* "Calls/Thesis" whole on a 375px phone */
+/* X Major: "24h / now" plus the multiple did not fit the 46px cell and ran under the fold button; the amount cell beside it is unused here */
+@media(max-width:759px){.r.xmr .dsk>.c-mc{grid-column:5 / span 2}}
+/* small tablet / landscape phone: the text column took the room and the ticker was cut to a letter */
+@media(min-width:760px) and (max-width:959px){
+  .thead,.dsk{grid-template-columns:40px min(var(--trw,170px),180px) minmax(200px,240px) minmax(0,1fr) 84px 64px;column-gap:10px;padding:0 14px 0 10px}
+  .r.more.x .drop{padding-left:60px}
+}
 </style>
 </head>
 <body>
