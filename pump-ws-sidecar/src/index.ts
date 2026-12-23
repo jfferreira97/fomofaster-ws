@@ -229,6 +229,7 @@ async function session(firstRun: boolean): Promise<void> {
   let followUpTimer: NodeJS.Timeout | undefined;
   let claimedTotal = 0;   // rows taken from the feed so far: a follow-up fetch is skipped when the ring's own fetch already brought one
   let refreshTimer: NodeJS.Timeout | undefined;
+  let ended = false;   // set once this session is over: a rotation still running then must not schedule the next one for a closed browser
   let triggerInterval: NodeJS.Timeout | undefined;
   let stream: AlertStream | undefined;
   let mirror: NatsMirror | undefined;
@@ -663,7 +664,7 @@ async function session(firstRun: boolean): Promise<void> {
           return;
         }
         const ok = await rotatePage('scheduled');
-        scheduleRotation(ok ? PAGE_REFRESH_MS * (0.8 + Math.random() * 0.4) : 10 * 60_000);
+        if (!ended) scheduleRotation(ok ? PAGE_REFRESH_MS * (0.8 + Math.random() * 0.4) : 10 * 60_000);
       }, ms);
     };
     scheduleRotation(PAGE_REFRESH_MS * (0.8 + Math.random() * 0.4));
@@ -699,6 +700,7 @@ async function session(firstRun: boolean): Promise<void> {
     const reason = await sessionEnded;
     console.warn(`${ts()} [main] session ended: ${reason}`);
   } finally {
+    ended = true;
     livePage = null;
     if (hbInterval) clearInterval(hbInterval);
     if (cookieInterval) clearInterval(cookieInterval);

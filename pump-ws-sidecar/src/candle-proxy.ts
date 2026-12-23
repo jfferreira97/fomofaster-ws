@@ -1,5 +1,7 @@
 import { chromium, type BrowserContext, type Page } from 'playwright';
 import { createServer } from 'http';
+import { existsSync, unlinkSync } from 'fs';
+import { join } from 'path';
 
 // pump.fun's candle route (frontend-api-v3.pump.fun/candles/...) answers this machine with a Cloudflare challenge page when it is
 // called from a plain HTTP client, so the backend could no longer replay calls (trader ratings) or draw charts from it. A real Chrome
@@ -12,6 +14,10 @@ import { createServer } from 'http';
 // fonts, so it stays small. When a fetch meets the challenge again, it re-opens pump.fun once and retries.
 const PORT = Number(process.env.CANDLE_PROXY_PORT) || 8130;
 const PROFILE_DIR = '../candle-profile';   // outside pump-ws-sidecar, so nothing that looks for the alert sidecar by its folder ever mistakes this Chrome for it
+// After days this Chrome and this process hold about twice what they need. Once a week, at a quiet hour and with nothing queued, the
+// browser closes and the process ends; its supervisor starts it again a minute later. The file logs/candles-restart asks for it now.
+const MAX_AGE_MS = (Number(process.env.CANDLE_MAX_AGE_DAYS) || 7) * 24 * 60 * 60_000;
+const QUIET_HOUR_UTC = 4;
 const PACE_MS = Number(process.env.CANDLE_PACE_MS) || 700;
 const ALLOWED = /^https:\/\/frontend-api-v3\.pump\.fun\/candles\/[A-Za-z0-9:_-]+\/[A-Za-z0-9]+\?[A-Za-z0-9=&_.-]*$/;
 
@@ -127,8 +133,23 @@ async function fetchCandles(url: string, prio: boolean, alive: () => boolean): P
   return r;
 }
 
+function restartWhenDue(): void {
+  const born = Date.now();
+  const askFile = join(__dirname, '..', 'logs', 'candles-restart');
+  setInterval(() => {
+    const asked = existsSync(askFile);
+    const due = Date.now() - born > MAX_AGE_MS && new Date().getUTCHours() === QUIET_HOUR_UTC;
+    if (!asked && (!due || busy || waiting.length)) return;
+    if (asked) { try { unlinkSync(askFile); } catch { /* gone already */ } }
+    console.log(`${ts()} [candles] restarting to give memory back (${asked ? 'asked' : 'weekly'})`);
+    setTimeout(() => process.exit(0), 20_000).unref();   // in case the browser does not close
+    void ctx?.close().catch(() => process.exit(0));
+  }, 30_000);
+}
+
 async function main(): Promise<void> {
   await launch();
+  restartWhenDue();
   await warm();
   createServer(async (req, res) => {
     const u = new URL(req.url || '/', 'http://localhost');

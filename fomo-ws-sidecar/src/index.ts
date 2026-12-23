@@ -1,6 +1,6 @@
 import { chromium } from 'playwright';
 import { attachWsInterceptor } from './ws-intercept';
-import { existsSync, unlinkSync } from 'fs';
+import { existsSync, mkdirSync, unlinkSync } from 'fs';
 import { join } from 'path';
 import { postStructured, heartbeat } from './client';
 import { startControlServer } from './control';
@@ -24,6 +24,12 @@ const PROBE_FAILURES_BEFORE_RELOAD = 3;
 // (its process, and the memory in it, goes away). This sidecar has no fallback poll, which is exactly why the old page is never closed first.
 // A trade received by both pages is posted once (transformFrame's dedup by trade id).
 const PAGE_REFRESH_MS = (Number(process.env.PAGE_REFRESH_HOURS) || 12) * 60 * 60_000;
+const ROTATE_WAIT_MS = 20 * 60_000;
+// Two pages must never be open while the login token (1 h) is renewed: on the pump.fun sidecar both renewed it at once and the login was
+// ended for good. A rotation starts only with this much of the token left, and gives up well before it runs out.
+const TOKEN_NEEDED_MS = 25 * 60_000;
+const TOKEN_MARGIN_MS = 12 * 60_000;
+const ROTATE_RETRY_MS = 60 * 60_000;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 // Follows on request (control.ts) go through the page that is current right now; null while there is none.
 const CONTROL_PORT = Number(process.env.CONTROL_PORT) || 0;
@@ -62,6 +68,9 @@ async function session(firstRun: boolean): Promise<void> {
   let probeInterval: NodeJS.Timeout | undefined;
   let refreshTimer: NodeJS.Timeout | undefined;
   let triggerInterval: NodeJS.Timeout | undefined;
+  // Set once this session is over. A rotation still running at that moment used to schedule the next one for a browser that no longer
+  // existed, and then failed every 10 minutes for as long as the process lived.
+  let ended = false;
 
   try {
     let page = context.pages()[0] ?? await context.newPage();
@@ -206,9 +215,26 @@ async function session(firstRun: boolean): Promise<void> {
     }, PROBE_INTERVAL_MS);
 
     let rotating = false;
+    const tokenLeftMs = async (): Promise<number | null> => {
+      try {
+        const c = (await context.cookies()).filter((x) => x.name === 'privy-token' && x.domain.endsWith('fomo.family') && x.expires > 0)[0];
+        return c ? c.expires * 1000 - Date.now() : null;
+      } catch { return null; }
+    };
+    // Set when a rotation was put off for the token: when to try again.
+    let postponedMs = 0;
     const rotatePage = async (why: string): Promise<boolean> => {
-      if (rotating || recovering) return false;
+      if (rotating || recovering || ended) return false;
       rotating = true;
+      postponedMs = 0;
+      const left = await tokenLeftMs();
+      if (left !== null && left < TOKEN_NEEDED_MS) {
+        postponedMs = Math.max(0, left) + 5 * 60_000;
+        console.log(`${ts()} [rotate] postponed (${why}): the login token is renewed within ${Math.max(0, Math.round(left / 60_000))} min`);
+        rotating = false;
+        return false;
+      }
+      const waitMs = left === null ? 120_000 : Math.min(ROTATE_WAIT_MS, left - TOKEN_MARGIN_MS);
       const old = page;
       let fresh: import('playwright').Page | undefined;
       try {
@@ -224,13 +250,16 @@ async function session(firstRun: boolean): Promise<void> {
           onTapClose: () => { freshTaps = Math.max(0, freshTaps - 1); tapClosed(freshPage); console.warn(`${ts()} [rotate] new page: tap WS closed`); },
         });
         await fresh.goto(FOMO_URL, { waitUntil: 'domcontentloaded' });
-        // The new page must really be receiving trades before the old one is touched: some trades on it, and it keeps up with the old page.
+        // The new page must really be receiving trades before the old one is touched. In quiet hours the followed traders make one trade
+        // every few minutes, so it gets a long time to show one; without a connection there is nothing to wait for.
         const startedAt = Date.now();
-        while (Date.now() - startedAt < 120_000) {
+        while (Date.now() - startedAt < waitMs) {
+          if (ended) throw new Error('the browser session ended meanwhile');
           const o = overlap;
           const elapsed = Date.now() - startedAt;
           if (freshTaps > 0 && o.neu.size >= 3 && elapsed >= 20_000) break;
           if (freshTaps > 0 && o.neu.size >= 1 && elapsed >= 45_000) break;
+          if (freshTaps === 0 && elapsed >= 120_000) break;
           await sleep(1_000);
         }
         const o = overlap;
@@ -238,6 +267,9 @@ async function session(firstRun: boolean): Promise<void> {
         console.log(`${ts()} [rotate] new page is receiving (${o.neu.size} trades so far), both pages overlap a little longer`);
         await sleep(10_000);                       // both listen at once: nothing can fall between them
         if (freshTaps === 0) throw new Error('the new page lost its connection during the overlap, the old page stays');
+        // Receiving is not enough: a page that no longer answers would be reloaded, and the browser relaunched, right after the switch.
+        const answers = await Promise.race([freshPage.evaluate('1').then(() => true, () => false), sleep(PROBE_TIMEOUT_MS).then(() => false)]);
+        if (!answers) throw new Error('the new page does not answer, the old page stays');
         const onlyOld = [...o.old].filter((id) => !o.neu.has(id)).length, onlyNew = [...o.neu].filter((id) => !o.old.has(id)).length;
         page = fresh;                              // from here on, the new page is the one that counts
         livePage = page;
@@ -254,17 +286,19 @@ async function session(firstRun: boolean): Promise<void> {
       }
     };
 
-    // Never on an exact clock: each rotation comes 80-120% of the interval after the last one. A failed one is retried in 10 minutes.
+    // Never on an exact clock: each rotation comes 80-120% of the interval after the last one. A failed one is retried in an hour: each
+    // try keeps a second page, hundreds of MB, open.
     const scheduleRotation = (ms: number) => {
       refreshTimer = setTimeout(async () => {
         const ok = await rotatePage('scheduled');
-        scheduleRotation(ok ? PAGE_REFRESH_MS * (0.8 + Math.random() * 0.4) : 10 * 60_000);
+        if (!ended) scheduleRotation(ok ? PAGE_REFRESH_MS * (0.8 + Math.random() * 0.4) : postponedMs || ROTATE_RETRY_MS);
       }, ms);
     };
     scheduleRotation(PAGE_REFRESH_MS * (0.8 + Math.random() * 0.4));
 
     // Manual trigger for tests and emergencies: create the file logs/rotate-now and the next check (5 s) rotates once.
     const triggerFile = join(__dirname, '..', 'logs', 'rotate-now');
+    mkdirSync(join(__dirname, '..', 'logs'), { recursive: true });
     triggerInterval = setInterval(() => {
       if (!existsSync(triggerFile)) return;
       try { unlinkSync(triggerFile); } catch { /* gone already */ }
@@ -276,6 +310,7 @@ async function session(firstRun: boolean): Promise<void> {
     const reason = await sessionEnded;
     console.warn(`${ts()} [main] session ended: ${reason}`);
   } finally {
+    ended = true;
     livePage = null;
     if (hbInterval) clearInterval(hbInterval);
     if (cookieInterval) clearInterval(cookieInterval);

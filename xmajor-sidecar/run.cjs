@@ -599,11 +599,13 @@ async function axiom(port = 9334) {
   // Axiom Chrome gone: exit, the supervisor starts us again and we start that Chrome
   b.on('disconnected', () => { log('axiom chrome ' + port + ' disconnected, exiting'); process.exit(1); });
   const ctx = b.contexts()[0];
-  let page = null;
+  let page = null, openedAt = Date.now();
   // close tabs left by an earlier run of this script (marked via window.name)
-  for (const pg of ctx.pages()) { try { if (await pg.evaluate(() => window.name) === 'vipwatch') await pg.close(); } catch {} }
+  for (const pg of ctx.pages()) { try { if (await pg.evaluate(() => window.name) === 'vipwatch') { await pg.close(); await new Promise(r => setTimeout(r, 3000)); } } catch {} }
   const open = async () => {
-    if (page) await page.close().catch(() => {});
+    // the pause lets the old tab's process end: a new tab opened at once moves into it, and the memory is never given back
+    if (page) { await page.close().catch(() => {}); await new Promise(r => setTimeout(r, 3000)); }
+    openedAt = Date.now();
     page = await ctx.newPage(); pages[port] = page; if (port === 9334 || !axPage) axPage = page;
     page.on('websocket', ws => {
       if (!/socials-ws/.test(ws.url())) return;
@@ -622,6 +624,18 @@ async function axiom(port = 9334) {
   };
   await open();
   setInterval(async () => { if (Date.now() - lastFrame[port] > 10 * 60e3) { log('axiom', port, 'quiet 10 min, reopening'); await open().catch(e => log('reopen err', e.message)); } }, 60e3);
+  // A Pulse tab left open swells (0.7 GB when new, 2.6 GB after two days), so each is opened again once a day, in the hour with the
+  // fewest posts, never both at once (about 7 seconds without reading). The file data/renew-<port> asks for it now.
+  const askFile = path.join(DIR, 'renew-' + port), hour = port === 9334 ? 6 : 7;
+  let renewing = false;
+  setInterval(async () => {
+    const asked = fs.existsSync(askFile);
+    if (renewing || (!asked && !(new Date().getUTCHours() === hour && Date.now() - openedAt > 12 * 3600e3))) return;
+    renewing = true;
+    try { if (asked) fs.unlinkSync(askFile); await open(); log('axiom', port, 'tab renewed', asked ? '(asked)' : '(daily)'); }
+    catch (e) { log('axiom', port, 'renewal failed, the 10 min check opens it again:', e.message.split('\n')[0]); }
+    finally { renewing = false; }
+  }, 15e3);
   const bye = async () => { await page?.close().catch(() => {}); process.exit(0); };
   process.on('SIGINT', bye); process.on('SIGTERM', bye);
 }
