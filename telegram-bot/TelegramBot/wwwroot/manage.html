@@ -1299,6 +1299,113 @@
     .xm-x:hover { color: var(--text); background: var(--surface-2); }
     .xm-x:disabled { opacity: .4; }
     .xm-none { padding: 10px; color: var(--text-dim); font-size: 12.5px; }
+    /* ---------- "You will get alerts from N traders": asked before a group, or everyone, is followed or dropped ---------- */
+    #confirmModal { z-index: 60; }
+    #confirmModal .modal-card { width: 400px; max-height: calc(100vh - 32px); overflow-y: auto; }
+    .cf-n { margin: 8px 0 14px; font-size: 14px; line-height: 1.5; color: var(--text-dim); }
+    .cf-n b { font-weight: 700; color: var(--accent); }
+    .cf-rows { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+    .cf-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 10px 12px; font-size: 13px; color: var(--text-dim); }
+    .cf-row + .cf-row { border-top: 1px solid var(--border); }
+    .cf-row > div { text-align: right; color: var(--text); font-weight: 700; white-space: nowrap; }
+    .cf-row small { display: block; font-size: 11.5px; font-weight: 500; color: var(--text-dim); }
+    .cf-note { font-size: 12.5px; line-height: 1.5; color: var(--text-dim); margin-top: 10px; }
+    #confirmModal .modal-actions button { min-height: 40px; padding: 8px 16px; font-size: 13px; }
+    #confirmModal .cf-go { border-color: var(--accent); background: var(--accent); color: #14100a; }
+    #confirmModal .cf-go:hover { filter: brightness(1.08); }
+    #confirmModal .cf-go.off { border-color: rgba(240,80,110,.5); background: transparent; color: var(--bad); }
+    @media (max-width: 480px) { #confirmModal .modal-actions button { flex: 1; min-height: 44px; } }
+
+    /* ---------- Phones: the bar scrolls away with the page (in-app browsers draw their own buttons over the top, which left it
+       floating halfway down), and a trader's category goes under the name instead of behind the Follow column ---------- */
+    .cell-style { display: none; }
+    @media (max-width: 900px) { #appScreen .topbar { position: static; } }
+    @media (max-width: 620px) {
+        .cell-style { display: block; margin-top: 5px; }
+        .trader-table th:nth-child(3), .trader-table tbody tr[data-id] td:nth-child(3) { display: none; }
+    }
+    @media (max-width: 480px) {
+        .chip-head.cols-5 span:not(.tip) { font-size: 9px; letter-spacing: 0; white-space: nowrap; }
+        .chip-head.cols-5 .tip-icon.inline { width: 13px; height: 13px; font-size: 9px; margin-left: 2px; }
+    }
+    /* phones */
+    @media (max-width: 900px) { .console { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 420px) {
+        .pl-card .amt { gap: 8px; padding-left: 10px; padding-right: 8px; }
+        .pl-card .amt .tok { --z: 28px; }
+        .pl-card .amt .num { gap: 5px; }
+        .pl-card .amt b { font-size: 23px; }
+        .pl-card .amt small { font-size: 12px; }
+        .pl-card .amts { grid-template-columns: minmax(0, 1fr); }
+        .pl-card .amt .pay-copy { flex: none; }
+    }
+    @media (max-width: 400px) { .pl-card .amt .pay-copy .lbl { display: none; } }
+    @media (max-width: 370px) { .pl-card .amt b { font-size: 21px; } }
+    @media (max-width: 400px) {
+        .chip-grid.cols-5 { grid-template-columns: minmax(86px, 1.3fr) minmax(40px, .7fr) minmax(70px, 1.15fr) minmax(44px, .75fr) minmax(42px, .65fr); }
+        #suggestRows .sg-row { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+        #suggestRows .sg-row .search-input { width: 100%; }
+    }
+    /* 320px: the settings and chain grids were wider than the screen */
+    @media (max-width: 340px) {
+        .chip-grid.even-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        #appScreen .chip-grid.even-3 .chip { font-size: 11px; padding-left: 2px; padding-right: 2px; }
+        #appScreen .chip-grid.even-3 .tip-wrap > .chip { padding-top: 16px; }
+        .chip-grid.cols-5 { grid-template-columns: minmax(79px, 1.35fr) minmax(32px, .7fr) minmax(58px, 1.1fr) minmax(36px, .75fr) minmax(34px, .65fr); gap: 2px; }
+        #chainGrid .chip { font-size: 10px; }
+        .chip-head.cols-5 span:not(.tip) { font-size: 8px; }
+        .chip-head.cols-5 .tip-icon.inline { width: 11px; height: 11px; margin-left: 1px; }
+    }
+    /* ---------- Phones and small tablets: nothing scrolls sideways. A trader is a block as wide as the screen (name and group,
+       score, average, follow; the two minimums under it once followed); the other numbers are on the trader's card, one tap away ---------- */
+    @media (max-width: 900px) {
+        html, body { overflow-x: clip; }
+        .panel-head-row { flex-wrap: wrap; }
+        .panel-head-row > div { flex: 1 1 100%; }
+        .panel-head-row > .ghost-btn { width: 100%; }
+        .cat-strip { flex-wrap: wrap; overflow: visible; justify-content: center; gap: 6px; }
+        .cat-strip.has-filter .cat-chip:not(.filtered) { opacity: .75; }
+        .trader-scroll { overflow: visible; }
+        .trader-table, .trader-table thead, .trader-table tbody { display: block; }
+        .trader-table tbody tr:not([data-id]), .trader-table tbody tr:not([data-id]) td { display: block; }
+        #traderHead, .trader-table tbody tr[data-id] { display: grid; grid-template-columns: minmax(0, 1fr) 46px 62px 62px; align-items: center; }
+        .trial-mode #traderHead, .trial-mode .trader-table tbody tr[data-id] { grid-template-columns: minmax(0, 1fr) 62px; }
+        .trader-table tbody tr[data-id] { padding: 5px 0; }
+        .trader-table thead th { position: static; width: auto !important; padding: 8px 4px 9px; }
+        .trader-table td { padding: 4px; min-width: 0; }
+        .trader-table .pin-l, .trader-table .pin-r { position: static; box-shadow: none; background: none; }
+        .cell-style { display: block; margin-top: 5px; }
+        #traderHead th:nth-child(3), #traderHead th:nth-child(n+5):nth-child(-n+11),
+        .trader-table tbody tr[data-id] td:nth-child(3), .trader-table tbody tr[data-id] td:nth-child(n+5):nth-child(-n+9) { display: none; }
+        .trader-table tbody tr[data-id] td.pin-r { grid-row: 1; grid-column: -2; }
+        .trader-table tbody tr[data-id] td.threshold-cell { grid-row: 2; display: flex; align-items: center; gap: 8px; color: var(--text-dim); font-size: 12px; white-space: nowrap; }
+        .trader-table tbody tr[data-id] td.threshold-cell:nth-child(10) { grid-column: 1 / -1; width: 45%; }
+        .trader-table tbody tr[data-id] td.threshold-cell:nth-child(11) { grid-column: 1 / -1; width: 55%; justify-self: end; justify-content: flex-end; }
+        .trader-table td.threshold-cell:nth-child(10)::before { content: 'Min $'; }
+        .trader-table td.threshold-cell:nth-child(11)::before { content: 'Min MCap'; }
+        .trader-table .threshold-cell input { flex: 0 1 84px; width: auto; min-width: 0; min-height: 32px; background: var(--surface-2); border-color: var(--border); }
+        .trader-table tbody tr[data-id] td.threshold-cell:has(input:disabled) { display: none; }
+        .follow-check { width: 22px; height: 22px; }
+        .pagination { flex-wrap: wrap; }
+        .pagination > span:not(.rows-per-page) { order: -1; flex: 1 1 100%; text-align: center; }
+    }
+    @media (max-width: 620px) {   /* the first group on its own line, the other six in two even columns */
+        .cat-strip { display: grid; grid-template-columns: 1fr 1fr; }
+        .cat-strip .cat-chip { min-width: 0; }
+        .cat-strip .cat-chip:first-child { grid-column: 1 / -1; }
+        .cat-strip .cat-chip .cat-body { flex: 1; min-height: 36px; justify-content: center; }
+        .cat-strip .cat-chip .cat-follow { min-width: 38px; }
+        .count-chip { font-size: 11px; padding: 8px 10px; }
+    }
+    @media (max-width: 374px) {
+        .cat-strip .cat-chip .cat-body { padding: 0 3px; gap: 3px; font-size: 11.5px; }
+        .cat-strip .cat-chip .cat-follow { min-width: 30px; padding: 0 4px; }
+        .count-chip { white-space: normal; }
+    }
+    @media (max-width: 345px) {
+        body:not(.trial-mode) #traderHead, body:not(.trial-mode) .trader-table tbody tr[data-id] { grid-template-columns: minmax(0, 1fr) 42px 58px; }
+        #traderHead th:nth-child(4), .trader-table tbody tr[data-id] td:nth-child(4) { display: none; }
+    }
 </style>
 </head>
 <body>
@@ -1602,6 +1709,17 @@
                 <button class="logout-btn" id="suggestCancelBtn" type="button">Close</button>
                 <button class="ghost-btn" id="suggestSubmitBtn" type="button">Add</button>
             </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal-overlay" id="confirmModal" style="display:none;">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="cfTitle">
+        <div class="modal-title" id="cfTitle"></div>
+        <div id="cfBody"></div>
+        <div class="modal-actions">
+            <button class="logout-btn" id="cfNo" type="button">Cancel</button>
+            <button class="ghost-btn cf-go" id="cfYes" type="button"></button>
         </div>
     </div>
 </div>
@@ -3041,6 +3159,7 @@ function renderTraders() {
                     <span class="platform-mark" title="${t.platform}">${t.platform === 'Pump' ? '💊' : '👀'}</span>
                     <a class="trader-handle" href="${traderProfileUrl(t)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t.handle)}</a>
                 </div>
+                <div class="cell-style"><span class="style-badge ${escapeHtml(t.intel?.style ?? 'unrated')}" title="${escapeHtml(intelTooltip(t))}">${(STYLES[t.intel?.style] ?? STYLES.unrated).label}</span></div>
             </td>
             <td class="stat-cell">${scorePill(t)}</td>
             <td class="stat-cell"><span class="style-badge ${escapeHtml(t.intel?.style ?? 'unrated')}" title="${escapeHtml(intelTooltip(t))}">${(STYLES[t.intel?.style] ?? STYLES.unrated).label}</span></td>
@@ -3287,8 +3406,49 @@ async function onMinMcapChange(e) {
     showToast(minMarketCap == null ? `No minimum market cap for ${t?.handle ?? 'this trader'}` : `Min market cap $${capText(minMarketCap)} for ${t?.handle ?? 'this trader'} saved`, 1800, { key: 'mcap', kind: 'ok' });
 }
 
+/* ---------- Asked before many traders are followed or dropped at once ---------- */
+// "~85 / hour" over "~1.4 / minute"; the numbers are the group's alerts over the last 7 days (SetupRatesService).
+function rateCell(perHour) {
+    const h = perHour < 1 ? 'under 1' : '~' + Math.round(perHour), m = perHour / 60;
+    return `<div>${h} / hour<small>${m < 0.05 ? 'under 0.1' : '~' + rnum(m)} / minute</small></div>`;
+}
+let confirmDone = null;
+// Resolves true only on the button that does it; Cancel, Escape and a tap outside are all "no".
+function askConfirm({ title, before, count, after, rates = [], note, yes, off }) {
+    confirmDone?.(false);
+    const modal = document.getElementById('confirmModal'), go = document.getElementById('cfYes'), back = document.activeElement;
+    document.getElementById('cfTitle').textContent = title;
+    document.getElementById('cfBody').innerHTML =
+        `<div class="cf-n">${escapeHtml(before)} <b>${count} ${escapeHtml(after)}</b>.</div>`
+        + (rates.length ? `<div class="cf-rows">${rates.map(r => `<div class="cf-row"><span>${escapeHtml(r.label)}</span>${rateCell(r.perHour)}</div>`).join('')}</div>` : '')
+        + (note ? `<div class="cf-note">${escapeHtml(note)}</div>` : '');
+    go.textContent = yes; go.classList.toggle('off', !!off);
+    modal.style.display = 'flex';
+    document.getElementById(off ? 'cfNo' : 'cfYes').focus({ preventScroll: true });
+    return new Promise(resolve => {
+        confirmDone = ok => { confirmDone = null; modal.style.display = 'none'; if (back?.isConnected) back.focus({ preventScroll: true }); resolve(ok); };
+    });
+}
+document.getElementById('cfYes').addEventListener('click', () => confirmDone?.(true));
+document.getElementById('cfNo').addEventListener('click', () => confirmDone?.(false));
+document.getElementById('confirmModal').addEventListener('click', e => { if (e.target.id === 'confirmModal') confirmDone?.(false); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') confirmDone?.(false); });
+const tradersText = n => n === 1 ? 'trader' : 'traders';
+// The counts as they are now, from the server: the table only holds the platform tab that is open.
+async function freshGroups() {
+    const res = await fetch(`${API}/api/manage/categories`).then(r => r.ok ? r.json() : null).catch(() => null);
+    return res?.categories ?? categories;
+}
+const sumOf = (list, key) => list.reduce((sum, c) => sum + (c[key] || 0), 0);
+const groupsRate = list => list.reduce((sum, c) => sum + (c.perHour || 0), 0);
+
 document.getElementById('followAllBtn').addEventListener('click', async () => {
-    if (!confirm('Follow every available trader? This also turns on FOMO + Pump auto-follow for new traders. Anyone you explicitly unfollowed before stays unfollowed.')) return;
+    const groups = await freshGroups(), total = sumOf(groups, 'traderCount'), fresh = total - sumOf(groups, 'followingCount'), all = groupsRate(groups);
+    if (!await askConfirm({
+        title: 'Follow every trader?', before: 'You will get notifications from', count: fresh, after: (fresh < total ? 'more ' : '') + tradersText(fresh),
+        rates: all > 0 ? [{ label: 'Notifications from all of them', perHour: all }] : [],
+        note: 'New traders on FOMO and Pump.fun are followed too, as they join. Traders you unfollowed before come back.', yes: 'Follow all',
+    })) return;
 
     const btn = document.getElementById('followAllBtn');
     const original = btn.textContent;
@@ -3318,7 +3478,11 @@ document.getElementById('followAllBtn').addEventListener('click', async () => {
 });
 
 document.getElementById('unfollowAllBtn').addEventListener('click', async () => {
-    if (!confirm('Unfollow every trader you currently follow, and every category? You can rebuild your list with the categories and the search box above.')) return;
+    const mine = sumOf(await freshGroups(), 'followingCount');
+    if (!await askConfirm({
+        title: 'Unfollow everyone?', before: 'You will stop getting notifications from', count: mine, after: tradersText(mine),
+        note: 'Your groups are turned off too. Minimums you set for a trader are lost.', yes: 'Unfollow all', off: true,
+    })) return;
 
     const btn = document.getElementById('unfollowAllBtn');
     const original = btn.textContent;
@@ -3518,10 +3682,28 @@ function renderCategories() {
     });
 }
 
+function followGroupText(id, groups) {
+    const c = groups.find(x => x.id === id), have = c.followingCount || 0, n = c.traderCount - have, others = groups.filter(x => x.followed && x.id !== c.id);
+    const rates = c.perHour > 0 ? [{ label: 'Notifications from this group', perHour: c.perHour }] : [];
+    if (rates.length && others.length) rates.push({ label: 'With all your groups', perHour: groupsRate(others) + c.perHour });
+    return {
+        title: `Follow ${c.label}?`, before: 'You will get notifications from', count: n, after: (have ? 'more ' : '') + tradersText(n), rates, yes: 'Follow',
+        note: (have ? `You already follow ${have} of this group. ` : '') + (c.id === 'noise' ? 'Over the last 30 days, acting on these traders\' alerts lost money on average.' : 'Whoever joins the group later is followed too.'),
+    };
+}
+function unfollowGroupText(id, groups) {
+    const c = groups.find(x => x.id === id), n = c.addedCount || 0, kept = Math.max(0, (c.followingCount || 0) - n), left = groups.filter(x => x.followed && x.id !== c.id);
+    return {
+        title: `Stop alerts from ${c.label}?`, before: 'You will stop getting notifications from', count: n, after: tradersText(n), yes: 'Stop alerts', off: true,
+        rates: c.perHour > 0 ? [{ label: 'Notifications you stop getting', perHour: c.perHour }, ...(left.length ? [{ label: 'Left from your other groups', perHour: groupsRate(left) }] : [])] : [],
+        note: kept ? `${kept} you followed manually ${kept === 1 ? 'stays' : 'stay'}.` : '',
+    };
+}
+
 async function toggleCategory(id) {
     const c = categories.find(x => x.id === id); if (!c) return;
     const follow = !c.followed;
-    if (follow && id === 'noise' && !confirm('Follow the −EV category? Over the last 30 days, acting on these traders\' alerts lost money on average.')) return;
+    if (!await askConfirm((follow ? followGroupText : unfollowGroupText)(id, await freshGroups()))) return;
     const res = await fetch(`${API}/api/manage/categories`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ category: id, follow })
     }).catch(() => null);

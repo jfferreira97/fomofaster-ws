@@ -444,12 +444,14 @@ public class ManageController : ControllerBase
     // Trader categories with how many traders are in each right now, roughly how many alerts
     // a day they add up to, and whether this user follows the category.
     [HttpGet("categories")]
-    public async Task<IActionResult> GetCategories()
+    public async Task<IActionResult> GetCategories([FromServices] SetupRatesService rates)
     {
         var (user, error) = await ResolveSubscriberAsync();
         if (user == null) return error!;
 
         var followed = await FollowedCategoriesAsync(user.Id);
+        var mine = await _dbContext.UserTraders.AsNoTracking().Where(ut => ut.UserId == user.Id)
+            .ToDictionaryAsync(ut => ut.TraderId, ut => ut.ViaCategory);
         var full = HasRatings(user);
         var traders = await _dbContext.Traders.AsNoTracking()
             .Select(t => new { t.Id, t.Category, t.Platform })
@@ -476,8 +478,11 @@ public class ManageController : ControllerBase
                     followed = followed.Contains(c.Id),
                     followable = TraderCategories.IsFollowable(c.Id),
                     traderCount = members.Count,
+                    followingCount = members.Count(m => mine.ContainsKey(m.Id)),
+                    addedCount = mine.Values.Count(v => v == c.Id),   // follows this group added: what turning it off takes back
                     fomoCount = members.Count(m => m.Platform == Platform.Fomo),
                     pumpCount = members.Count(m => m.Platform == Platform.Pump),
+                    perHour = Math.Round(rates.PerHour(c.Id), 2),   // what following the group brings, shown before it is followed (all plans)
                     alertsPerDay = full ? Math.Round(members.Sum(m => perDay.GetValueOrDefault(m.Id)), 1) : (double?)null,
                     // average 0-100 score of the members that have one
                     avgScore = !full ? null : members.Select(m => scoreRank.GetValueOrDefault(m.Id)).Where(v => v != null).Select(v => (double)v!.Value).DefaultIfEmpty(double.NaN).Average() is var avg && !double.IsNaN(avg) ? (int?)Math.Round(avg) : null
