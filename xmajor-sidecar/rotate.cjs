@@ -66,8 +66,8 @@ const actBy = {}; for (const t of readJsonl('tweets.jsonl')) if (now - t.arrived
     // scanner / launcher bots (detected by run.cjs: mostly-CA posts, many a day) post what already moves: first out, never back
     // must-watch.json: top-tier ecosystem accounts (chain / launchpad / founders): always on the list, first in, never out
     let must = []; try { must = JSON.parse(fs.readFileSync(path.join(DIR, 'must-watch.json'), 'utf8')).map(h => h.toLowerCase()); } catch {}
-    // fixed.json: accounts that keep their place on the list, nothing else: whether they alert is still up to run.cjs
-    try { must = [...new Set([...must, ...JSON.parse(fs.readFileSync(path.join(DIR, 'fixed.json'), 'utf8')).map(h => h.toLowerCase())])]; } catch {}
+    // max-bid.json: accounts that keep their place on the list, nothing else: whether they alert is still up to run.cjs
+    try { must = [...new Set([...must, ...JSON.parse(fs.readFileSync(path.join(DIR, 'max-bid.json'), 'utf8')).map(h => h.toLowerCase())])]; } catch {}
     // proven market movers (movers-study.cjs on traders' citations, impact.cjs on everything run.cjs saw): kept and added like must-watch
     const movers = []; for (const f of ['movers.json', 'movers-live.json']) { try { movers.push(...Object.keys(JSON.parse(fs.readFileSync(path.join(DIR, f), 'utf8')))); } catch {} }
     let bots = []; try { bots = JSON.parse(fs.readFileSync(path.join(DIR, 'scanners.json'), 'utf8')); } catch {}
