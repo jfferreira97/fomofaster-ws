@@ -385,10 +385,13 @@ async function notifyOwner(s) {
   const why = s.vip && s.vip !== 'mega account' ? ' · ' + esc(s.vip) : '';
   const html = (s.confluence ? `🔥 <b>2nd major account on this project</b> (after ${s.confluence.map(h => xl('@' + h)).join(', ')})\n` : '') + `𝕏 <b>X Major Interaction</b> · ${ACT(s)}\n${xl('@' + s.who)} (${fol(s.followers)}${why}) ${verbOf(s)} ${s.target ? xl(s.target) + ' → ' : ''}<b><a href="${chart}">$${esc(s.symbol)}</a></b> (${s.chain})\n` +
     `mc ${fmtK(s.start.mc)} · liq ${fmtK(s.start.liq)}\n<code>${s.address}</code>\n\n` + (s.evidence?.length ? xl(String(s.evidence[0]).replace(/^🔎\s*(LINK:\s*)?/u, '')) : xl(s.why || '')) + (s.text ? `\n<i>“${xl(s.text.slice(0, 160))}”</i>` : '') + '\n\n' + links(s).join(' · ');
+  const sent = () => fs.appendFileSync(SENT_F, JSON.stringify({ id: s.id, tgMsgId: s.tgMsgId ?? null, at: new Date().toISOString(), who: s.who, how: s.how, target: s.target || null, symbol: s.symbol, address: s.address, chain: s.chain, vip: s.vip || null, confluence: s.confluence || null, trackers: s.axiomTrackers ?? null }) + '\n');
+  // ADMIN_ALERTS=off in .env: the alert still goes to the users, the feed and the review file, only the admin's own copy stops
+  if (process.env.ADMIN_ALERTS === 'off') return sent();
   for (let i = 0; i < 3; i++) {
     try {
       const r = await fetch(`https://api.telegram.org/bot${process.env.ADMIN_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: process.env.ALERT_CHAT_ID, text: html, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: { inline_keyboard: [[{ text: '🗑 Untrack @' + s.who, callback_data: 'untrack:' + s.who }]] } }), signal: AbortSignal.timeout(10000) });
-      if (r.ok) { try { s.tgMsgId = (await r.json()).result?.message_id ?? null; } catch {} fs.appendFileSync(SENT_F, JSON.stringify({ id: s.id, tgMsgId: s.tgMsgId ?? null, at: new Date().toISOString(), who: s.who, how: s.how, target: s.target || null, symbol: s.symbol, address: s.address, chain: s.chain, vip: s.vip || null, confluence: s.confluence || null, trackers: s.axiomTrackers ?? null }) + '\n'); return; }
+      if (r.ok) { try { s.tgMsgId = (await r.json()).result?.message_id ?? null; } catch {} sent(); return; }
     } catch {}
     await new Promise(r => setTimeout(r, 2000));
   }
