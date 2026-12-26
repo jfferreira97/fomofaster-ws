@@ -276,7 +276,8 @@ async function byDomainLive(u, live = true) {
 }
 
 // post = { handle, type: TWEET|REPLY|QUOTE|RETWEET, text, urls:[string], mentions:[handle], subHandle, subText, subUrls:[string] }
-async function resolvePost(post, { live = true, tm = null } = {}) {
+// onFound gets each source's coins the moment that source answers: a CA written in the post used to wait for the slowest account it named
+async function resolvePost(post, { live = true, tm = null, onFound = null } = {}) {
   const tt = async (k, pr) => { const t0 = Date.now(); try { return await pr; } finally { if (tm) tm[k] = (tm[k] || 0) + Date.now() - t0; } };
   const who = String(post.handle).toLowerCase();
   const out = [];
@@ -292,7 +293,14 @@ async function resolvePost(post, { live = true, tm = null } = {}) {
   jobs.push(['ca-in-post', null, tt('casIn', casIn([post.text, ...urls].join(' '))).then(l => l.map(t => ({ ...t, src: 'post-ca' })))]);
   if (post.subText || post.subUrls?.length) jobs.push([how + '-ca', post.subHandle ? '@' + post.subHandle : null, tt('casIn', casIn([post.subText, ...(post.subUrls || [])].join(' '))).then(l => l.map(t => ({ ...t, src: 'sub-ca' })))]);
   for (const u of [...urls, ...(post.subUrls || [])]) jobs.push(['website', hostOf(u), tt('byDomainLive', byDomainLive(u, live)).then(l => l.map(t => ({ ...t, src: t.src === 'search-site' ? 'search-site' : 'post-site', site: hostOf(u) })))]);
-  const lists = await Promise.all(jobs.map(j => j[2]));
+  const running = jobs.map(async ([how, target, pr]) => {
+    const l = await pr;
+    // a coin's site counts only after the accounts the post names: a copy that lists the same site must not pass when its account was refused
+    if (onFound && l.length && how === 'website') await Promise.allSettled(running.filter((_, i) => jobs[i][0] !== 'website'));
+    if (onFound && l.length) await onFound(l.map(c => ({ how, target, ...c })));
+    return l;
+  });
+  const lists = await Promise.all(running);
   jobs.forEach((j, i) => add(j[0], j[1], lists[i]));
   // one entry per token, strongest reason first
   const seen = new Set();

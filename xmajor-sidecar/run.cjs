@@ -1,4 +1,5 @@
-// VIP interactions with EXISTING projects. Source: Axiom social tracker (tab in the CDP 9334 Chrome).
+// VIP interactions with EXISTING projects. Sources: Axiom social tracker (a tab in each of two Chromes) and, when set up, J7's
+// feed (j7.cjs): whichever brings an interaction first is used, the other's copy only adds what the first one lacked.
 // Signal = a watched account points at a project that already trades: its CA, its X account (reply / quote /
 // RT / mention / follow), or its website. Coins minted off the post don't count (age gate).
 // Writes data/{tweets,events,signals}.jsonl. Read-only: never trades, never posts.
@@ -6,6 +7,7 @@ const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 const R = require('./resolve.cjs');
+const J7 = require('./j7.cjs');
 
 const DIR = path.join(__dirname, 'data');
 fs.mkdirSync(DIR, { recursive: true });
@@ -264,6 +266,8 @@ async function untrack(h) {
     try { const l = JSON.parse(fs.readFileSync(path.join(DIR, fn), 'utf8')); if (l.includes(h)) fs.writeFileSync(path.join(DIR, fn), JSON.stringify(l.filter(x => x !== h))); } catch {}
   }
   const u = untracked(); if (!u.includes(h)) { u.push(h); fs.writeFileSync(UNTRACKED, JSON.stringify(u)); }
+  // the second feed too; when it does not answer, j7.cjs tries again from untracked.json
+  if (await J7.remove(h).catch(e => { log('untrack', h, 'j7', e.message); return false; })) done.push('j7');
   // rotate.cjs never adds anything in rotation-skip.json back
   const sk = path.join(DIR, 'rotation-skip.json'); try { const l = JSON.parse(fs.readFileSync(sk, 'utf8')); if (!l.includes(h)) { l.push(h); fs.writeFileSync(sk, JSON.stringify(l)); } } catch {}
   log('UNTRACK @' + h, 'removed on', done.join(',') || 'no account (already gone?)');
@@ -369,7 +373,7 @@ function logTiming(s, arrivedMs) {
     const t = s.timing || {}; t.total = Date.now() - (arrivedMs || s.at);
     const f = (v) => (v == null ? '-' : typeof v === 'number' ? v + 'ms' : v);
     log('TIMING', '@' + s.who, '$' + s.symbol, 'x=' + f(t.x), 'resolve=' + f(t.resolve), 'dex=' + f(t.dex), 'owns=' + f(t.owns), 'evidence=' + f(t.evidence), 'worthy=' + f(t.worthy), 'tg=' + f(t.tg), 'card=' + f(t.card), 'backend=' + f(t.backend), 'total=' + f(t.total));
-    append('timings.jsonl', { at: new Date().toISOString(), who: s.who, symbol: s.symbol, how: s.how, timing: t });
+    append('timings.jsonl', { at: new Date().toISOString(), who: s.who, symbol: s.symbol, how: s.how, via: s.via || null, timing: t });
   } catch {}
 }
 
@@ -384,8 +388,8 @@ async function notifyOwner(s) {
   // decluttered 2026-12-15 (owner): header, market, CA, the one line saying how the post points at the coin, the post, one line of links
   const why = s.vip && s.vip !== 'mega account' ? ' · ' + esc(s.vip) : '';
   const html = (s.confluence ? `🔥 <b>2nd major account on this project</b> (after ${s.confluence.map(h => xl('@' + h)).join(', ')})\n` : '') + `𝕏 <b>X Major Interaction</b> · ${ACT(s)}\n${xl('@' + s.who)} (${fol(s.followers)}${why}) ${verbOf(s)} ${s.target ? xl(s.target) + ' → ' : ''}<b><a href="${chart}">$${esc(s.symbol)}</a></b> (${s.chain})\n` +
-    `mc ${fmtK(s.start.mc)} · liq ${fmtK(s.start.liq)}\n<code>${s.address}</code>\n\n` + (s.evidence?.length ? xl(String(s.evidence[0]).replace(/^🔎\s*(LINK:\s*)?/u, '')) : xl(s.why || '')) + (s.text ? `\n<i>“${xl(s.text.slice(0, 160))}”</i>` : '') + '\n\n' + links(s).join(' · ');
-  const sent = () => fs.appendFileSync(SENT_F, JSON.stringify({ id: s.id, tgMsgId: s.tgMsgId ?? null, at: new Date().toISOString(), who: s.who, how: s.how, target: s.target || null, symbol: s.symbol, address: s.address, chain: s.chain, vip: s.vip || null, confluence: s.confluence || null, trackers: s.axiomTrackers ?? null }) + '\n');
+    `mc ${fmtK(s.start.mc)} · liq ${fmtK(s.start.liq)}\n<code>${s.address}</code>\n\n` + (s.evidence?.length ? xl(String(s.evidence[0]).replace(/^🔎\s*(LINK:\s*)?/u, '')) : xl(s.why || '')) + (s.text ? `\n<i>“${xl(s.text.slice(0, 160))}”</i>` : '') + '\n\n' + links(s).join(' · ') + (s.via ? ' · via ' + (s.via === 'j7' ? 'J7' : 'Axiom') : '');
+  const sent = () => fs.appendFileSync(SENT_F, JSON.stringify({ id: s.id, tgMsgId: s.tgMsgId ?? null, at: new Date().toISOString(), who: s.who, how: s.how, target: s.target || null, symbol: s.symbol, address: s.address, chain: s.chain, vip: s.vip || null, confluence: s.confluence || null, trackers: s.axiomTrackers ?? null, via: s.via || null }) + '\n');
   // ADMIN_ALERTS=off in .env: the alert still goes to the users, the feed and the review file, only the admin's own copy stops
   if (process.env.ADMIN_ALERTS === 'off') return sent();
   for (let i = 0; i < 3; i++) {
@@ -473,28 +477,35 @@ async function evidence(c, p, src) {
 }
 
 const signals = new Map();
+// the sources of one post answer one by one, so emit runs several times at once: the same coin found twice waits for the first to end
+const emitting = new Map();
 async function emit(src, cands) {
   if (cands.length && relevant(src.handle)) warmUp(src, cands);   // only accounts past the VIP bar can alert
-  const alerted = new Set(); // one alert per project: the same coin on two chains (BMT on solana + bsc) was two alerts
+  const alerted = src.alerted || new Set(); // one alert per project: the same coin on two chains (BMT on solana + bsc) was two alerts
   for (const c of cands) {
     const key = src.handle + '|' + R.norm(c.address);
+    while (emitting.has(key)) await emitting.get(key);
     if (signals.has(key)) continue;
+    if (c.how === 'website' && alerted.has('refused ' + key)) continue;   // the account this post names is not the coin's
+    let free; emitting.set(key, new Promise(r => { free = r; }));
+    try {
     let p = null;
     const td0 = Date.now();
     try { p = (await R.dexTokens(c.chain, [c.address]))[R.norm(c.address)]; health.dexOk++; } catch { health.dexFail++; }
     const dexMs = Date.now() - td0;
-    if (!p) continue;
+    if (!p) { log('no market data', c.how, '@' + src.handle, c.target || '', '$' + (c.symbol || c.address), dexMs + 'ms'); continue; }
     if (await removedForEveryone(c.address)) { log('skip removed-for-everyone', c.how, '@' + src.handle, '$' + p.baseToken.symbol); continue; }
     const s = snap(p);
     if (!gate(c.how, s)) { log('skip', c.how, '@' + src.handle, c.symbol, 'liq', s.liq, 'age', s.ageMin); continue; }
     const to0 = Date.now();
     const why = /ca/.test(c.how) ? 'CA written in the post' : await owns(c, p);
     const ownsMs = Date.now() - to0;
-    if (!why) { log('skip not-owned', c.how, '@' + src.handle, c.target, '$' + p.baseToken.symbol); continue; }
+    if (!why) { alerted.add('refused ' + key); log('skip not-owned', c.how, '@' + src.handle, c.target, '$' + p.baseToken.symbol); continue; }
     const te0 = Date.now();
     const sig = { at: Date.now(), who: src.handle, how: c.how, target: c.target, tweetId: src.tweetId || null, type: src.type || null, subId: src.subId || null, subHandle: src.subHandle || null, text: (src.text || '').slice(0, 280), latMs: src.latMs ?? null,
-      chain: c.chain, address: R.norm(c.address), symbol: p.baseToken.symbol, name: p.baseToken.name, why, evidence: await evidence(c, p, src).catch(() => []), start: s, checks: [] };
+      chain: c.chain, address: R.norm(c.address), symbol: p.baseToken.symbol, name: p.baseToken.name, why, evidence: await evidence(c, p, src).catch(() => []), start: s, checks: [], via: src.via || null, k: src.k || null };
     const evidenceMs = Date.now() - te0;
+    if (src.suggest) { append('j7-suggest.jsonl', { at: sig.at, who: sig.who, followers: followers[sig.who] ?? null, how: sig.how, target: sig.target, tweetId: sig.tweetId, chain: sig.chain, address: sig.address, symbol: sig.symbol, mc: s.mc, liq: s.liq, ageMin: s.ageMin }); continue; }
     signals.set(key, sig);
     const tw0 = Date.now();
     sig.alert = await alertWorthy(sig);
@@ -504,26 +515,87 @@ async function emit(src, cands) {
     append('signals.jsonl', sig);
     if (sig.alert) { sig.timing = { x: src.latMs ?? null, resolve: src.resolveMs ?? null, resolveParts: src.resolveParts || null, dex: dexMs, owns: ownsMs, evidence: evidenceMs, worthy: worthyMs }; sig.pipeMs = Date.now() - (src.arrivedMs || sig.at); log('ALERT', sig.how, '@' + sig.who, sig.target || '', '$' + sig.symbol, 'pipeline', sig.pipeMs + 'ms'); const tg0 = Date.now(); /* admin copy and the users' send run side by side: the admin message never holds the users up */ Promise.all([notifyOwner(sig).catch(e => log('tg err', e.message)).then(() => { sig.timing.tg = Date.now() - tg0; }), publishAlert(sig).catch(e => log('backend err', e.message))]).then(() => logTiming(sig, src.arrivedMs)); }
     log('SIGNAL', c.how, '@' + src.handle, '->', c.target || '', '$' + sig.symbol, c.chain, 'mc', s.mc, 'liq', s.liq, 'age', s.ageMin + 'm', (src.latMs ?? '') + 'ms');
+    } finally { emitting.delete(key); free(); }
   }
 }
 
 // ---------- Axiom ----------
-const seen = new Set();
+// One interaction = one post (its X number, the same in every feed) or one follow (who > whom). The first feed to bring it is used;
+// a repeat only adds what the first copy lacked (a name, a link, the quoted post), and emit() keeps one alert per account and coin.
+const seen = new Map();
+const DAY = 86400e3;
+setInterval(() => { for (const [k, v] of seen) if (Date.now() - v.at > DAY) seen.delete(k); }, 3600e3);
+const postKey = (id) => 't:' + id, followKey = (who, target) => 'f:' + who + '>' + String(target).toLowerCase();
+// after a restart: what the last day already brought is not new
+function loadSeen() {
+  const lines = (f) => { try { return fs.readFileSync(path.join(DIR, f), 'utf8').split(/\r?\n/); } catch { return []; } };
+  for (const l of lines('tweets.jsonl').slice(-60000)) { try { const t = JSON.parse(l); if (Date.now() - t.arrivedMs < DAY) seen.set(postKey(t.id), { at: t.arrivedMs, via: t.via || 'axiom', other: 'restart' }); } catch {} }
+  for (const l of lines('events.jsonl').slice(-20000)) { try { const o = JSON.parse(l); if (o.kind === 'following_update' && o.target && Date.now() - o.arrivedMs < DAY) seen.set(followKey(o.handle, o.target), { at: o.arrivedMs, via: o.via || 'axiom', other: 'restart' }); } catch {} }
+}
+loadSeen();
+// data/sources.jsonl, for accounts that can alert: which feed was first and by how much, or that only one brought it (after 10 min)
+function noteSource(key, k, who) { if (k.noted || k.other === 'restart') return; k.noted = true; append('sources.jsonl', { k: key, who, at: k.at, first: k.via, lagMs: k.other ? k.lag : null }); }
+const waiting = new Map();
+setInterval(() => { for (const [key, w] of waiting) if (Date.now() - w.k.at > 600e3) { noteSource(key, w.k, w.who); waiting.delete(key); } }, 60e3);
+// true for a new interaction
+function firstTime(key, via, arrived, who) {
+  const k = seen.get(key);
+  if (!k) { const n = { at: arrived, via }; seen.set(key, n); if (key[0] !== 'x' && relevant(who)) waiting.set(key, { k: n, who }); return true; }
+  if (k.via !== via && !k.other) { k.other = via; k.lag = arrived - k.at; if (waiting.delete(key)) noteSource(key, k, who); }
+  return false;
+}
+const bareUrl = (x) => String(x).toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/[\/…]+$/, '');
+const CA_RE = /\b[1-9A-HJ-NP-Za-km-z]{32,44}\b|\b0x[a-fA-F0-9]{40}\b/g;
+function parts(t) {
+  return { names: new Set([...t.mentions, t.subHandle].filter(Boolean)), urls: new Set([...t.urls, ...t.subUrls].map(bareUrl)), cas: new Set((t.text + ' ' + t.subText + ' ' + t.urls.concat(t.subUrls).join(' ')).match(CA_RE) || []) };
+}
+// what a second copy of a post adds to the first, or null
+function newIn(t, p) {
+  const n = parts(t), names = t.mentions.filter(m => !p.names.has(m)), sub = t.subHandle && !p.names.has(t.subHandle) ? t.subHandle : null;
+  const ownUrl = (x) => !p.urls.has(bareUrl(x)) && !/^(t\.co|pic\.twitter\.com|(x|twitter)\.com\/.+\/)/.test(bareUrl(x));
+  const urls = t.urls.filter(ownUrl), subUrls = t.subUrls.filter(ownUrl), cas = [...n.cas].filter(c => !p.cas.has(c));
+  for (const k of ['names', 'urls', 'cas']) for (const x of n[k]) p[k].add(x);
+  if (!names.length && !sub && !urls.length && !subUrls.length && !cas.length) return null;
+  const inText = cas.some(c => t.text.includes(c)), inSub = cas.some(c => t.subText.includes(c));
+  return { ...t, mentions: names, urls, subUrls, text: inText ? t.text : '', subText: inSub ? t.subText : '', subHandle: sub || (inSub || subUrls.length ? t.subHandle : null) };
+}
 const urlsOf = (b) => (b?.urls || []).map(u => String(u.url || u.expanded_url || u)).filter(Boolean);
 async function onAxiomFrame(raw) {
   if (!raw || raw[0] !== '{' || !raw.includes('"platform"')) return;
   let e; try { e = JSON.parse(raw); } catch { return; }
-  const arrived = Date.now();
-  const key = e.id + ':' + e.kind;
-  if (seen.has(key)) return; seen.add(key);
+  return onEvent(e, 'axiom');
+}
+// known = false: an account only J7 brings, not on our lists
+async function onEvent(e, via, known = true) {
+  const arrived = e.arrivedMs || Date.now();
   const who = String(e.handle || '').toLowerCase();
+  if (via === 'j7') {
+    if (untracked().includes(who)) return;
+    if (e.followers != null && followers[who] == null) followers[who] = e.followers;
+    if (!known && !relevant(who)) return;
+  }
+  const ftarget = e.kind === 'following_update' ? e.payload?.following?.handle : null;
+  const key = e.kind === 'tweet' ? postKey(String(e.payload?.tweet?.id || e.id)) : ftarget ? followKey(who, ftarget) : 'x:' + e.id + ':' + e.kind;
+  const fresh = known ? firstTime(key, via, arrived, who) : !seen.has(key) && !!seen.set(key, { at: arrived, via, other: 'suggest' });
+  if (!fresh && e.kind !== 'tweet') return;
   if (e.kind === 'tweet') {
     const tw = e.payload?.tweet || {}; const sub = tw.subtweet || {};
     const t = { id: String(tw.id || e.id), handle: who, type: tw.type, ms: idMs(tw.id || e.id), arrivedMs: arrived,
       text: tw.body?.text || '', urls: urlsOf(tw.body), mentions: (tw.body?.mentions || []).map(m => String(m.handle).toLowerCase()),
       subId: sub.id ? String(sub.id) : null, subHandle: sub.author?.handle ? String(sub.author.handle).toLowerCase() : null, subText: sub.body?.text || '', subUrls: urlsOf(sub.body) };
-    t.latMs = t.arrivedMs - t.ms;
-    append('tweets.jsonl', t); health.tweets++;
+    t.latMs = t.arrivedMs - t.ms; t.via = via;
+    const k = seen.get(key);
+    if (!fresh) {
+      // the same post again, from the other feed or filled in later
+      if (!k.parts || !relevant(who) || SCANNERS.has(who)) return;
+      const add = newIn(t, k.parts); if (!add) return;
+      const ts0 = Date.now(), tm2 = {};
+      log('more in the ' + via + ' copy @' + who, t.id, [...add.mentions.map(m => '@' + m), add.subHandle && '@' + add.subHandle, ...add.urls, ...add.subUrls].filter(Boolean).join(' ').slice(0, 160));
+      await R.resolvePost(add, { live: true, tm: tm2, onFound: (cands) => emit({ handle: who, arrivedMs: arrived, tweetId: t.id, type: t.type, subId: t.subId, subHandle: t.subHandle, text: t.text, latMs: t.latMs, resolveMs: Date.now() - ts0, resolveParts: tm2, alerted: k.alerted, via, k: key, suggest: !known }, cands).catch(x => log('emit err', x.message)) });
+      return;
+    }
+    k.parts = parts(t); k.alerted = new Set();
+    if (known) { append('tweets.jsonl', t); health.tweets++; }
     if (SCANNERS.has(who)) return;
     const tm = {}, tr0 = Date.now();
     // the poster's follower count is read while the coin is looked up, not after (a first-seen poster cost 824 ms after the lookup)
@@ -531,9 +603,16 @@ async function onAxiomFrame(raw) {
     // the X profiles the checks after the lookup read (the poster's own for the self check, the named accounts' for the owner
     // check) start now, alongside the lookup: read after it, they cost 0.6-1.2 s on 10 of 30 alerts (12-17)
     if (relevant(who)) for (const h of [who, t.subHandle, ...t.mentions].filter((x, i, a) => x && a.indexOf(x) === i).slice(0, 7)) xProfile(h).catch(() => {});
+    const alerted = k.alerted;
+    const srcOf = () => ({ handle: who, via, k: key, suggest: !known, arrivedMs: arrived, tweetId: t.id, type: t.type, subId: t.subId, subHandle: t.subHandle, text: t.text, latMs: t.latMs, resolveMs: Date.now() - tr0, resolveParts: tm, alerted });
+    const onFound = (cands) => emit(srcOf(), cands).catch(e => log('emit err', e.message));
     // Axiom cuts long posts ("…") and lists only the mentions it kept: a big account's monthly roundup named a project
-    // at character 2200 of 4091 and we never saw it. For an account that can alert, read the whole post from X first.
+    // at character 2200 of 4091 and we never saw it. For an account that can alert, the whole post is read from X while
+    // what the cut one names is already looked up; then only what the whole one adds.
     if (/…\s*$/.test(t.text) && relevant(who)) {
+      const cutWord = (t.text.match(/\S*…\s*$/) || [''])[0].replace(/…\s*$/, '').toLowerCase();
+      const first = { ...t, text: t.text.replace(/\S*…\s*$/, ''), mentions: t.mentions.filter(m => !cutWord.includes('@' + m)), urls: t.urls.filter(x => !/…/.test(x)) };
+      const early = R.resolvePost(first, { tm, onFound }).catch(e => log('resolve err', e.message));
       const tf0 = Date.now();
       const full = await X.tweetCard(t.id).catch(() => null);
       if (full && full.text && full.text.length > t.text.length) {
@@ -541,35 +620,37 @@ async function onAxiomFrame(raw) {
         t.mentions = [...new Set([...t.mentions, ...(full.text.match(/@(\w{1,15})/g) || []).map(m => m.slice(1).toLowerCase())])];
         t.urls = [...new Set([...t.urls, ...(full.text.match(/https?:\/\/[^\s)]+/g) || [])])];
         tm.fullText = Date.now() - tf0;
+        const p2 = parts(t); for (const x of ['names', 'urls', 'cas']) for (const y of p2[x]) k.parts[x].add(y);
         log('full text @' + who, t.id, full.text.length + ' chars,', t.mentions.length, 'mentions', tm.fullText + 'ms');
       }
-    }
-    const srcOf = () => ({ handle: who, arrivedMs: arrived, tweetId: t.id, type: t.type, subId: t.subId, subHandle: t.subHandle, text: t.text, latMs: t.latMs, resolveMs: Date.now() - tr0, resolveParts: tm });
-    // every account a VIP names gets the full live lookup. A roundup (8+ accounts) alerts its indexed coins first,
-    // then the live pass runs queued in resolve.cjs; coins already alerted are skipped by emit
-    if (relevant(who) && t.mentions.length > 8) {
-      await emit(srcOf(), await R.resolvePost(t, { live: false, tm }));
-      log('roundup @' + who, t.id, t.mentions.length, 'accounts, live pass');
-    }
-    const cands = await R.resolvePost(t, { live: relevant(who), tm });
-    await emit(srcOf(), cands);
-    remember(t);
+      const rest = { ...t, subHandle: null, subText: '', subUrls: [], mentions: t.mentions.filter(m => !first.mentions.includes(m) && m !== t.subHandle), urls: t.urls.filter(x => !first.urls.includes(x)) };
+      await Promise.all([early, R.resolvePost(rest, { tm, onFound })]);
+    } else await R.resolvePost(t, { live: relevant(who), tm, onFound });
+    if (known) remember(t);
   } else {
     const p = e.payload || {};
     const target = p.following?.handle || null;
     const o = { id: e.id, handle: who, kind: e.kind, arrivedMs: arrived, target, targetFollowers: p.following?.metrics?.followers ?? null,
       targetBio: p.following?.profile?.description?.text?.slice(0, 300) || null, targetUrl: p.following?.profile?.url?.url || null,
       userBio: p.user?.profile?.description?.text?.slice(0, 300) || null };
-    append('events.jsonl', o);
+    o.via = via; if (known) append('events.jsonl', o);
     if (e.kind === 'following_update' && target) {
       const tr0 = Date.now();
       if (relevant(who)) { xProfile(who).catch(() => {}); xProfile(target).catch(() => {}); }   // read alongside the lookup (see above)
-      const [byH, bioCa, urlCa, site] = await Promise.all([R.byHandle(target, relevant(who)), R.casIn(o.targetBio || ''), R.casIn(o.targetUrl || ''), o.targetUrl ? R.byDomainLive(o.targetUrl, relevant(who)) : []]);
-      const c = [...byH, ...bioCa.map(x => ({ ...x, src: 'bio-ca' })), ...urlCa.map(x => ({ ...x, src: 'profile-link-ca' })),
-        ...site.map(x => ({ ...x, src: x.src === 'search-site' ? 'search-site' : 'profile-site', site: o.targetUrl }))]
-        .map(x => ({ ...x, how: 'follow', target: '@' + target.toLowerCase(), profileUrl: o.targetUrl, profileBio: o.targetBio, profileFollowers: o.targetFollowers }));
-      log('FOLLOW @' + who, '-> @' + target, '(' + o.targetFollowers + ')', c.length ? 'HAS TOKEN' : '');
-      await emit({ handle: who, arrivedMs: arrived, resolveMs: Date.now() - tr0 }, c);
+      const alerted = new Set(); let any = false;
+      // each source alerts when it answers, without waiting for the slowest one
+      const found = (src) => async (l) => {
+        if (!l.length) return; any = true;
+        await emit({ handle: who, arrivedMs: arrived, resolveMs: Date.now() - tr0, alerted, via, k: key, suggest: !known }, l.map(x => ({ ...x, ...src(x), how: 'follow', target: '@' + target.toLowerCase(), profileUrl: o.targetUrl, profileBio: o.targetBio, profileFollowers: o.targetFollowers })));
+      };
+      const jobs = [
+        R.byHandle(target, relevant(who)).then(found(() => ({}))),
+        R.casIn(o.targetBio || '').then(found(() => ({ src: 'bio-ca' }))),
+        R.casIn(o.targetUrl || '').then(found(() => ({ src: 'profile-link-ca' }))),
+        o.targetUrl ? R.byDomainLive(o.targetUrl, relevant(who)).then(found(x => ({ src: x.src === 'search-site' ? 'search-site' : 'profile-site', site: o.targetUrl }))) : null,
+      ];
+      await Promise.all(jobs.map(j => j && j.catch(e => log('follow err', e.message))));
+      log('FOLLOW @' + who, '-> @' + target, '(' + o.targetFollowers + ')', any ? 'HAS TOKEN' : '');
     } else if (o.userBio) {
       await emit({ handle: who }, (await R.casIn(o.userBio)).map(x => ({ ...x, how: 'own-bio-ca', target: null })));
     }
@@ -694,7 +775,18 @@ async function checkMarkets() {
   fs.writeFileSync(path.join(DIR, 'state.json'), JSON.stringify({ at: new Date().toISOString(), signals: signals.size, ...idx, lastAxiomFrameAgoSec: Math.round((now - lastAxiomFrame) / 1000) }));
 }
 
+async function tellIfCrashing() {
+  const F = path.join(DIR, 'starts.json'); let l = []; try { l = JSON.parse(fs.readFileSync(F, 'utf8')); } catch {}
+  const now = Date.now(); l = l.filter(x => now - x.at < 6 * 3600e3); l.push({ at: now });
+  const many = l.filter(x => now - x.at < 30 * 60e3).length >= 4 && !l.some(x => x.told);
+  if (many && process.env.ADMIN_BOT_TOKEN && process.env.ALERT_CHAT_ID) {
+    const r = await fetch(`https://api.telegram.org/bot${process.env.ADMIN_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: process.env.ALERT_CHAT_ID, text: '⚠️ X Major Interaction: it started 4 times in 30 min, it keeps going down. Alerts are missing meanwhile.' }), signal: AbortSignal.timeout(10000) }).catch(() => null);
+    if (r && r.ok) l[l.length - 1].told = true;
+  }
+  fs.writeFileSync(F, JSON.stringify(l));
+}
 (async () => {
+  tellIfCrashing().catch(e => log('starts', e.message));
   // signals from earlier runs keep being followed up
   try { for (const s of JSON.parse(fs.readFileSync(path.join(DIR, 'signals-state.json'), 'utf8'))) signals.set(s.who + '|' + s.address, s); } catch {}
   // an Axiom Chrome that does not come up: try again every 2 min
@@ -710,6 +802,8 @@ async function checkMarkets() {
       if (n < 15) setTimeout(() => connect(port, n + 1), 120e3); else { log('axiom', port, 'never came up, exiting for a fresh start'); process.exit(1); }
     }
   };
+  // before the Chromes: it also covers for them while they start
+  J7.start({ log, onEvent: (e, known) => onEvent(e, 'j7', known) }).catch(e => log('j7', e.message));
   for (const port of ACCOUNTS) await connect(port);
   detectScanners(); setInterval(detectScanners, 3600e3);
   tgCommands();
@@ -741,19 +835,21 @@ async function checkMarkets() {
     for (const port of ACCOUNTS) { const ago = Date.now() - (lastFrame[port] || 0); if (ago > 20 * 60e3) probs.push('no posts from Axiom account ' + (port === 9334 ? 1 : 2) + ' for ' + (lastFrame[port] ? Math.round(ago / 60e3) + ' min' : 'ever') + ' (logged out of Axiom, or its Chrome / tab died)'); }
     if (health.profFail >= 10 && health.profFail > health.profOk) probs.push('X profile lookups failing (' + health.profFail + ' failed, ' + health.profOk + ' ok): the ownership check is blocking every follow / mention alert');
     if (health.dexFail >= 5 && health.dexFail > health.dexOk) probs.push('DexScreener refusing us (' + health.dexFail + ' failed, ' + health.dexOk + ' ok): no token prices, no alerts');
+    probs.push(...J7.problems());
     if (health.tweets === 0) probs.push('0 posts received in the last 30 min');
     // the pinned / recent-posts reads (X guest API + embed timeline): the owner wants a Telegram message when they break
     const X = R.xStats;
     if (X.pinLimited + X.tlLimited >= 3) probs.push('X is rate-limiting the pinned / recent-posts reads (' + JSON.stringify(X) + '): a coin that is only in a dev pinned post is missed until it clears (pauses 15 min, then retries)');
     if (X.pinFail >= 3 && X.pinFail > X.pinOk) probs.push('X pinned-post reads failing (' + X.pinFail + ' failed, ' + X.pinOk + ' ok): X may have closed guest access or changed its API; bio / site / search still work');
     if ((X.relFail + X.relLimited) >= 3 && (X.relFail + X.relLimited) > X.relOk) probs.push('X follow checks failing (' + X.relOk + ' ok, ' + X.relFail + ' failed, ' + X.relLimited + ' refused): alerts go out without the "already follows" line; X may have closed friendships/show to guests');
-    log('health', JSON.stringify({ ...health, x: { ...R.xStats } }), probs.length ? 'PROBLEMS ' + probs.join(' | ') : 'ok');
+    log('health', JSON.stringify({ ...health, x: { ...R.xStats }, j7: J7.state.on ? J7.state.posts : 'off' }), probs.length ? 'PROBLEMS ' + probs.join(' | ') : 'ok');
     for (const k in R.xStats) R.xStats[k] = 0;
     for (const p of probs) {
       const k = p.slice(0, 20); if (warned[k] && Date.now() - warned[k] < 6 * 3600e3) continue; warned[k] = Date.now();
       try { await fetch(`https://api.telegram.org/bot${process.env.ADMIN_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: process.env.ALERT_CHAT_ID, text: '⚠️ X Major Interaction: ' + p }), signal: AbortSignal.timeout(10000) }); } catch {}
     }
     for (const k of Object.keys(health)) health[k] = 0;
+    J7.state.posts = 0;
   }, 30 * 60e3);
   setInterval(() => checkMarkets().catch(e => log('check err', e.message)), 30e3);
   if (process.env.ADMIN_BOT_TOKEN && process.env.ALERT_CHAT_ID) setInterval(() => vipWinCases().catch(e => log('wincase err', e.message)), 120e3);
