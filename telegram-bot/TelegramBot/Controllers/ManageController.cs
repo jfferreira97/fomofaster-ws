@@ -214,8 +214,12 @@ public class ManageController : ControllerBase
                 repeatWindowMinutes = user.RepeatWindowMinutes,
                 minTokenAgeMinutes = user.MinTokenAgeMinutes,
                 notifyLocks = user.NotifyLocks,
-                notifyXMajor = user.NotifyXMajor
+                notifyXMajor = user.NotifyXMajor,
+                notifyPerps = user.NotifyPerps,
+                notifyPerpTrending = user.NotifyPerpTrending,
+                perpMinUsd = user.PerpMinUsd
             },
+            perps = await HasPerpsAsync(user),   // while they are being tried the page shows the switches only to who gets them
             locks = new
             {
                 minPercent = user.LockMinPercent,
@@ -226,6 +230,13 @@ public class ManageController : ControllerBase
             }
         });
     }
+
+    private async Task<bool> HasPerpsAsync(User user) => (await _appConfig.GetAsync(PerpService.ModeKey))?.Trim().ToLowerInvariant() switch
+    {
+        "on" => true,
+        "owner" => user.Id == _telegramSettings.OwnerUserId || TelegramService.HasFeature(user, PerpService.Feature),
+        _ => false
+    };
 
     // Lock alerts' limits (the on/off switch rides /settings like the other alert types). Every field is sent every time;
     // null = no limit.
@@ -271,6 +282,9 @@ public class ManageController : ControllerBase
         if (request.MinTokenAgeMinutes.HasValue) user.MinTokenAgeMinutes = Math.Clamp(request.MinTokenAgeMinutes.Value, 0, 129_600);
         if (request.NotifyLocks.HasValue) user.NotifyLocks = request.NotifyLocks.Value;   // nullable for pages cached from before lock alerts
         if (request.NotifyXMajor.HasValue) user.NotifyXMajor = request.NotifyXMajor.Value;
+        if (request.NotifyPerps.HasValue) user.NotifyPerps = request.NotifyPerps.Value;
+        if (request.NotifyPerpTrending.HasValue) user.NotifyPerpTrending = request.NotifyPerpTrending.Value;
+        if (request.PerpMinUsd.HasValue) user.PerpMinUsd = Math.Clamp(request.PerpMinUsd.Value, 0m, 1_000_000_000m);
 
         await _dbContext.SaveChangesAsync();
         await _activeUsers.RefreshNowAsync();   // the alert pipeline reads a copy of the users: make it see this change now, not in up to 2 minutes
@@ -912,7 +926,10 @@ public record UpdateManageSettingsRequest(
     bool? NotifyPumpBuySell = null,
     int? MinTokenAgeMinutes = null,
     bool? NotifyLocks = null,
-    bool? NotifyXMajor = null);
+    bool? NotifyXMajor = null,
+    bool? NotifyPerps = null,
+    bool? NotifyPerpTrending = null,
+    decimal? PerpMinUsd = null);
 
 public record UpdateLockSettingsRequest(decimal? MinPercent, int? MinDays, decimal? MinMarketCap, decimal? MaxMarketCap, int? MaxTokenAgeHours);
 

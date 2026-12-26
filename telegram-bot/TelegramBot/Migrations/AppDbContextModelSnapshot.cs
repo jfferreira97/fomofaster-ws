@@ -483,6 +483,9 @@ namespace TelegramBot.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("PerpEventId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Platform")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -512,6 +515,106 @@ namespace TelegramBot.Migrations
                     b.HasIndex("Trader", "ContractAddress", "Type");
 
                     b.ToTable("Notifications");
+                });
+
+            modelBuilder.Entity("TelegramBot.Models.PerpEvent", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Alerted")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("At")
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("ChangeUsd")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("Coin")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsBuy")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal?>("Leverage")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("OpenedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OrderKey")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("OrderPnl")
+                        .HasColumnType("REAL");
+
+                    b.Property<double>("OrderSize")
+                        .HasColumnType("REAL");
+
+                    b.Property<double>("PeakUsd")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("Platform")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<double?>("PnlPct")
+                        .HasColumnType("REAL");
+
+                    b.Property<double?>("PnlUsd")
+                        .HasColumnType("REAL");
+
+                    b.Property<double>("PositionUsd")
+                        .HasColumnType("REAL");
+
+                    b.Property<double>("Price")
+                        .HasColumnType("REAL");
+
+                    b.Property<DateTime>("ReceivedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Side")
+                        .IsRequired()
+                        .HasMaxLength(5)
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("Size")
+                        .HasColumnType("REAL");
+
+                    b.Property<DateTime?>("ToldAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("ToldSize")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("Trader")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("TraderCount")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("At");
+
+                    b.HasIndex("OrderKey");
+
+                    b.HasIndex("Platform", "Trader", "Coin");
+
+                    b.ToTable("PerpEvents");
                 });
 
             modelBuilder.Entity("TelegramBot.Models.PendingPayment", b =>
@@ -1000,8 +1103,17 @@ namespace TelegramBot.Migrations
                     b.Property<bool>("NotifyTrending")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("NotifyPerpTrending")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("NotifyPerps")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("NotifyXMajor")
                         .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("PerpMinUsd")
+                        .HasColumnType("TEXT");
 
                     b.Property<DateTime?>("RNExpiresAt")
                         .HasColumnType("TEXT");

@@ -1,5 +1,6 @@
 import { createServer } from 'http';
 import type { Page } from 'playwright';
+import { readPosition } from './perps';
 
 // Local control server: the backend asks this sidecar to follow a trader with the pump.fun account it is logged in as, so a
 // trader a user adds on /manage starts reaching us right away instead of waiting for someone to follow them by hand.
@@ -130,6 +131,15 @@ export function startControlServer(port: number, getPage: () => Page | null, log
       res.end(JSON.stringify(body));
     };
     if (req.method === 'GET' && req.url === '/health') return send(200, { ok: true, page: !!getPage() });
+    // What a pump.fun user (their id) holds in one perps market. Read-only; `extra` adds to the query (closeTid, lifecycleId).
+    if (req.method === 'GET' && req.url?.startsWith('/position?')) {
+      const params = new URL(req.url, 'http://localhost').searchParams;
+      const user = params.get('user') || '', coin = params.get('coin') || '', extra = params.get('extra') || '';
+      const page = getPage();
+      if (!/^[0-9a-zA-Z-]{8,64}$/.test(user) || !/^[0-9a-zA-Z:]{1,24}$/.test(coin) || !/^[0-9a-zA-Z=&:_-]{0,160}$/.test(extra) || !page) return send(400, { ok: false, code: page ? 'invalid' : 'busy' });
+      readPosition(page, user, coin, extra).then((r) => send(200, r), (err) => send(200, { status: 0, positions: [], message: String(err).slice(0, 200) }));
+      return;
+    }
     if (req.method === 'GET' && req.url?.startsWith('/lookup?')) {
       const q = (new URL(req.url, 'http://localhost').searchParams.get('q') || '').trim().replace(/^@/, '');
       if (!/^[A-Za-z0-9_.-]{1,64}$/.test(q)) return send(400, { ok: false, code: 'invalid', users: [] });

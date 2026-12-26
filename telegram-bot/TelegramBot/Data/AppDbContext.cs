@@ -31,6 +31,7 @@ public class AppDbContext : DbContext
     public DbSet<XMajorAlert> XMajorAlerts { get; set; }
     public DbSet<XMajorDismissal> XMajorDismissals { get; set; }
     public DbSet<EntryCapture> EntryCaptures { get; set; }
+    public DbSet<PerpEvent> PerpEvents { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -55,6 +56,20 @@ public class AppDbContext : DbContext
             entity.HasIndex(e => e.At);
             entity.Property(e => e.Key).IsRequired().HasMaxLength(32);
             entity.Property(e => e.Who).IsRequired().HasMaxLength(20);
+        });
+
+        modelBuilder.Entity<PerpEvent>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.At);
+            entity.HasIndex(e => e.OrderKey);
+            entity.HasIndex(e => new { e.Platform, e.Trader, e.Coin });
+            entity.Property(e => e.Platform).HasConversion<string>();
+            entity.Property(e => e.Trader).IsRequired().HasMaxLength(100);
+            entity.Property(e => e.Coin).IsRequired().HasMaxLength(40);
+            entity.Property(e => e.Kind).IsRequired().HasMaxLength(12);
+            entity.Property(e => e.Side).IsRequired().HasMaxLength(5);
+            entity.Property(e => e.OrderKey).IsRequired().HasMaxLength(200);
         });
 
         modelBuilder.Entity<EntryCapture>(entity =>

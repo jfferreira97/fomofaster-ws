@@ -13,6 +13,7 @@ public class Notification
     public NotificationType Type { get; set; } = NotificationType.Unknown;
     public Platform Platform { get; set; } = Platform.Fomo;
     public string? FK_WsEvent_WsId { get; set; }
+    public int? PerpEventId { get; set; }   // perps alerts: the PerpEvent behind it
 }
 
 public enum NotificationType
@@ -24,6 +25,8 @@ public enum NotificationType
     Thesis,
     Verified,
     CUSTOM_Trending, // custom notification fired as a ConfluenceAlert, not an event from the fomo WS feed
+    CUSTOM_Perp,     // a followed trader opened, changed or closed a perps position (PerpService), FOMO or pump.fun
+    CUSTOM_PerpTrending, // several traders on the same side of a perps market
     CUSTOM_Lock,     // a new Streamflow lock on a Solana token (StreamflowLockService); stored as text, so its place here is free
 
     // Pump — kept distinct from the FOMO types above rather than aliased onto

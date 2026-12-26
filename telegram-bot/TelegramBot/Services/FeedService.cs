@@ -88,6 +88,14 @@ public class FeedService
         sf = full && !string.IsNullOrEmpty(e.StreamAccount) ? e.StreamAccount : null,
     };
 
+    // A perps row's own numbers. The free version keeps the side and the leverage and leaves out the market and every amount.
+    private static object PerpDetail(PerpFacts p, bool full) => new
+    {
+        kind = p.Kind, side = p.Side, lev = p.Leverage, held = p.HeldSeconds,
+        price = full ? p.Price : (double?)null, change = full ? p.ChangeUsd : (double?)null, pos = full ? p.PositionUsd : (double?)null, peak = full ? p.PeakUsd : (double?)null,
+        pnl = full ? p.PnlUsd : null, pct = p.PnlPct, url = full ? p.Url : null, more = p.AtLeast ? true : (bool?)null,
+    };
+
     private static string ScoreKey(Platform p, string handle) => $"{(int)p}:{handle.ToLowerInvariant()}";
 
     private sealed class Client
@@ -107,14 +115,16 @@ public class FeedService
     private readonly ILogger<FeedService> _logger;
     private readonly TraderIntelService _intel;
     private readonly AppConfigService _appConfig;
+    private readonly TelegramSettings _settings;
 
-    public FeedService(ActiveUserCache activeUsers, IServiceProvider services, ILogger<FeedService> logger, TraderIntelService intel, AppConfigService appConfig)
+    public FeedService(ActiveUserCache activeUsers, IServiceProvider services, ILogger<FeedService> logger, TraderIntelService intel, AppConfigService appConfig, Microsoft.Extensions.Options.IOptions<TelegramSettings> settings)
     {
         _activeUsers = activeUsers;
         _services = services;
         _logger = logger;
         _intel = intel;
         _appConfig = appConfig;
+        _settings = settings.Value;
     }
 
     // Same rule as TelegramService.HasFullAccess.
@@ -122,6 +132,15 @@ public class FeedService
         u.IsRN4L
         || (u.IsRegisteredNurse && u.RNExpiresAt > DateTime.UtcNow)
         || (u.TrialExpiresAt.HasValue && u.TrialExpiresAt.Value > DateTime.UtcNow);
+
+    // Who has the Perps tab: everyone once perps are open, until then the owner and the users trying them.
+    private async Task<bool> HasPerpsAsync(long? chatId)
+    {
+        var mode = (await _appConfig.GetAsync(PerpService.ModeKey))?.Trim().ToLowerInvariant();
+        if (mode == "on") return true;
+        if (mode != "owner" || chatId is not { } c || _activeUsers.GetActiveUsers().FirstOrDefault(u => u.ChatId == c) is not { } user) return false;
+        return user.Id == _settings.OwnerUserId || TelegramService.HasFeature(user, PerpService.Feature);
+    }
 
     public bool IsFull(long chatId) =>
         _activeUsers.GetActiveUsers().FirstOrDefault(u => u.ChatId == chatId) is { } u && HasFullAccess(u);
@@ -166,7 +185,7 @@ public class FeedService
         foreach (var c in _clients.Values) c.Signal.Release();
     }
 
-    public void Publish(Notification n, IEnumerable<long> recipientChatIds, double? usdAmount, string? tokenImage = null, string? traderImage = null)
+    public void Publish(Notification n, IEnumerable<long> recipientChatIds, double? usdAmount, string? tokenImage = null, string? traderImage = null, PerpFacts? perp = null)
     {
         try
         {
@@ -176,7 +195,7 @@ public class FeedService
             lock (_lock)
             {
                 var id = ++_nextId;
-                entry = Build(id, n, recipientChatIds.ToHashSet(), usdAmount, tokenImage, traderImage);
+                entry = Build(id, n, recipientChatIds.ToHashSet(), usdAmount, tokenImage, traderImage, perp);
                 Add(entry);
             }
             foreach (var c in _clients.Values) c.Signal.Release();
@@ -227,10 +246,23 @@ public class FeedService
             foreach (var e in await db.LockEvents.AsNoTracking().Where(e => lockMints.Contains(e.Mint) && e.SkipReason == null).OrderBy(e => e.Id).ToListAsync())
                 RememberLock(e);
 
+        // The position changes behind the perps alerts, for their rows.
+        var perpIds = notes.Where(n => n.PerpEventId != null).Select(n => n.PerpEventId!.Value).ToList();
+        var perps = perpIds.Count == 0 ? new() : await db.PerpEvents.AsNoTracking().Where(e => perpIds.Contains(e.Id)).ToDictionaryAsync(e => e.Id);
+        var perpImages = _services.GetRequiredService<PerpService>();
+        try { await perpImages.LoadImagesAsync(); } catch (Exception ex) { _logger.LogWarning(ex, "Perps pictures could not be read"); }
+
         lock (_lock)
         {
             foreach (var n in notes.OrderBy(n => n.Id))
             {
+                if (n.PerpEventId is int pid && perps.TryGetValue(pid, out var pe))
+                {
+                    Add(Build(++_nextId, n, byNote.GetValueOrDefault(n.Id) ?? new HashSet<long>(), pe.Kind is "close" or "liquidated" ? pe.PeakUsd : pe.PositionUsd, perpImages.ImageOf(pe.Coin), null,
+                        new PerpFacts(pe.Id, pe.Coin, pe.Kind, pe.Side, pe.Leverage, pe.Price, pe.ChangeUsd, pe.PositionUsd, pe.PeakUsd, pe.PnlUsd, pe.PnlPct,
+                            pe.Kind is "close" or "liquidated" && pe.OpenedAt is DateTime op ? (long)Math.Max(0, (pe.At - op).TotalSeconds) : null, true)));
+                    continue;
+                }
                 (string? Tok, string? Face) img = default;
                 if (n.Platform == Platform.Pump)
                     pumpImg.TryGetValue((n.Trader ?? "").ToLowerInvariant() + "|" + n.ContractAddress, out img);
@@ -269,7 +301,7 @@ public class FeedService
         {
             var full = chatId is { } c && IsFull(c);
             var tier = chatId is null ? "demo" : full ? "full" : "free";
-            await Write(res, null, "hello", JsonSerializer.Serialize(new { tier, delaySec = 0 }, Json), ct);
+            await Write(res, null, "hello", JsonSerializer.Serialize(new { tier, delaySec = 0, perps = await HasPerpsAsync(chatId) }, Json), ct);
 
             var cursor = lastEventId;
             var first = true;
@@ -484,7 +516,7 @@ public class FeedService
                     : $"https://dd.dexscreener.com/ds-data/tokens/{ChainInfo.DexScreenerSlug(c)}/{ca}.png";
     }
 
-    private Entry Build(long id, Notification n, IReadOnlySet<long> recipients, double? usd, string? tokenImage = null, string? traderImage = null)
+    private Entry Build(long id, Notification n, IReadOnlySet<long> recipients, double? usd, string? tokenImage = null, string? traderImage = null, PerpFacts? perp = null)
     {
         var ts = new DateTimeOffset(DateTime.SpecifyKind(n.SentAt, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
         var chain = n.Chain;
@@ -532,11 +564,12 @@ public class FeedService
         var plat = n.Type == NotificationType.CUSTOM_Lock ? "lock" : isFomo ? "fomo" : "pump";
         var lockEv = LockFor(n);
         var lk = lockEv == null ? null : LockDetail(lockEv, full: true);
+        var pp = perp == null ? null : PerpDetail(perp, full: true);
         var fullObj = new
         {
             id, ts, type, platform = plat, chain = chain?.ToString(),
             trader = n.Trader, profile, ticker = n.Ticker, ca, mc, usd,
-            msg = n.Message, links, locked = false, img = coinImg, img2, av = faceImg, lk
+            msg = n.Message, links, locked = false, img = coinImg, img2, av = faceImg, lk, pp
         };
 
         // Same card as Full plus the score pill, for paying members only.
@@ -545,7 +578,7 @@ public class FeedService
         {
             id, ts, type, platform = plat, chain = chain?.ToString(),
             trader = n.Trader, profile, ticker = n.Ticker, ca, mc, usd,
-            msg = n.Message, links, locked = false, img = coinImg, img2, av = faceImg, lk,
+            msg = n.Message, links, locked = false, img = coinImg, img2, av = faceImg, lk, pp,
             rank = score?.Rank, weak = score?.Weak
         };
 
@@ -556,6 +589,7 @@ public class FeedService
         var freeMsg = n.Message ?? "";
         if (!string.IsNullOrEmpty(n.Trader))
             freeMsg = Regex.Replace(freeMsg, Regex.Escape($"@{n.Trader}"), n.Trader, RegexOptions.IgnoreCase);
+        if (perp != null) freeMsg = TelegramService.HideAmounts(freeMsg);
         if (!string.IsNullOrEmpty(n.Ticker))
             freeMsg = Regex.Replace(freeMsg, @"(?<![A-Za-z0-9])" + Regex.Escape(n.Ticker) + @"(?![A-Za-z0-9])", "coin", RegexOptions.IgnoreCase);
         freeMsg = Regex.Replace(freeMsg, @"(?<=bought )\$[\d,]+\.?\d*", "****");
@@ -565,9 +599,10 @@ public class FeedService
         {
             id, ts, type, platform = plat, chain = chain?.ToString(),
             trader = n.Trader, profile, ticker = (string?)null, ca = (string?)null,
-            mc, usd = n.Type is NotificationType.Buy or NotificationType.Sell ? (double?)null : usd, msg = freeMsg, links = (object?)null, locked = true,
+            mc, usd = perp != null || n.Type is NotificationType.Buy or NotificationType.Sell ? (double?)null : usd, msg = freeMsg, links = (object?)null, locked = true,
             img = ProxyUrl(coinImg, coinAlt), av = ProxyUrl(faceImg),
-            lk = lockEv == null ? null : LockDetail(lockEv, full: false)
+            lk = lockEv == null ? null : LockDetail(lockEv, full: false),
+            pp = perp == null ? null : PerpDetail(perp, full: false)
         };
 
         return new Entry(id, ts, recipients, JsonSerializer.Serialize(fullObj, Json), JsonSerializer.Serialize(ratedObj, Json), JsonSerializer.Serialize(freeObj, Json));

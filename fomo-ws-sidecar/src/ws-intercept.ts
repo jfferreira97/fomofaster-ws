@@ -1,8 +1,17 @@
 import type { Page } from 'playwright';
+import { appendFile, mkdirSync } from 'fs';
+import { join } from 'path';
 
 const ts = () => { const d = new Date(); return `[${new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().replace('T', ' ').slice(0, 19)}]`; };
 import { transformFrame, type StructuredNotificationRequest } from './transform';
 import { insertEvent } from './db';
+import { postPerp } from './client';
+
+// Perp events exactly as FOMO sends them, one per line (kept on this machine, not in git).
+const LOG_DIR = join(__dirname, '..', 'logs');
+mkdirSync(LOG_DIR, { recursive: true });
+const logPerp = (payload: Record<string, unknown>) =>
+  appendFile(join(LOG_DIR, 'perp-events.jsonl'), JSON.stringify({ at: new Date().toISOString(), payload }) + '\n', () => { /* best effort */ });
 
 export interface WsTapHooks {
   /** A fomo.family WebSocket opened. */
@@ -39,6 +48,12 @@ export function attachWsInterceptor(
       const payload = msg.payload as Record<string, unknown> | undefined;
       if (!payload) return;
       hooks.onSeen?.(String(payload.tradeId ?? payload.id ?? ''));
+      // Perps go as they came to the backend's own perps service, which reads, merges and deduplicates them.
+      if (String(payload.type).startsWith('perp_')) {
+        logPerp(payload);
+        void postPerp(payload);
+        return;
+      }
 
       // Archive only once we know this frame is a real, non-duplicate trade — transformFrame's
       // own dedup (markSeen) rejects WS-reconnect replays of trades already handled, and

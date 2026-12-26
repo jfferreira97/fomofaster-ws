@@ -57,6 +57,17 @@ const FOLLOW_IN_PAGE = String.raw`async (handle, undo) => {
   return { ok: false, code: f.status === 429 ? 'rate_limited' : 'error', message: 'follow: HTTP ' + f.status, ...out };
 }`;
 
+// The latest perps events of everyone we follow, as the app's own activity page lists them (50 at a time, older ones after `last`). Read-only:
+// the same events the socket brings, to check how they are read or to look at what was missed.
+const PERPS_IN_PAGE = String.raw`async (last) => {
+  const q = new URLSearchParams({ limit: '50' });
+  if (last) q.set('lastId', last);
+  for (const t of ['perp_position_change', 'perp_position_closed']) q.append('feedTypes', t);
+  const r = await fetch('https://prod-api.fomo.family/feed/tradingActivity?' + q, { credentials: 'include', headers: { 'Content-Type': 'application/json', 'App-Language': 'en', 'X-Supported-Chains': '1399811149,8453,56,1,143,1337' } });
+  let b = null; try { b = await r.json(); } catch (e) { /* no body */ }
+  return { status: b && typeof b.statusCode === 'number' ? b.statusCode : r.status, body: b && b.responseObject };
+}`;
+
 export async function followOnFomo(page: Page, handle: string, undo = false): Promise<FollowResult> {
   return (await page.evaluate(`(${FOLLOW_IN_PAGE})(${JSON.stringify(handle)}, ${undo})`)) as FollowResult;
 }
@@ -138,6 +149,13 @@ export function startControlServer(port: number, getPage: () => Page | null, log
       const q = (new URL(req.url, 'http://localhost').searchParams.get('q') || '').trim().replace(/^@/, '');
       if (!/^[A-Za-z0-9_.-]{1,64}$/.test(q)) return send(400, { ok: false, code: 'invalid', users: [] });
       void lookup(q).then((r) => send(200, r));
+      return;
+    }
+    if (req.method === 'GET' && (req.url === '/perps' || req.url?.startsWith('/perps?'))) {
+      const last = new URL(req.url, 'http://localhost').searchParams.get('last') || '';
+      const page = getPage();
+      if (!page) return send(200, { ok: false, code: 'busy' });
+      page.evaluate(`(${PERPS_IN_PAGE})(${JSON.stringify(last.slice(0, 300))})`).then((r) => send(200, r), (err) => send(200, { ok: false, code: 'busy', message: String(err).slice(0, 200) }));
       return;
     }
     if (req.method !== 'POST' || (req.url !== '/follow' && req.url !== '/unfollow')) return send(404, { ok: false, code: 'not_found_route' });

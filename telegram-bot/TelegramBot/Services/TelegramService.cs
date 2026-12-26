@@ -161,7 +161,7 @@ public class TelegramService : ITelegramService
         }
     }
 
-    public async Task SendNotificationToAllUsersAsync(NotificationRequest notification, string? contractAddress = null, Chain? chain = null, string? traderHandle = null, string? ticker = null, double? marketCap = null, NotificationType notificationType = NotificationType.Unknown, string? fomoWsTradeId = null, Platform platform = Platform.Fomo, double? usdAmount = null, string? tokenImage = null, string? traderImage = null, AlertTrace? trace = null, double? feedUsd = null, LockFacts? lockFacts = null, string? extraLink = null)
+    public async Task SendNotificationToAllUsersAsync(NotificationRequest notification, string? contractAddress = null, Chain? chain = null, string? traderHandle = null, string? ticker = null, double? marketCap = null, NotificationType notificationType = NotificationType.Unknown, string? fomoWsTradeId = null, Platform platform = Platform.Fomo, double? usdAmount = null, string? tokenImage = null, string? traderImage = null, AlertTrace? trace = null, double? feedUsd = null, LockFacts? lockFacts = null, string? extraLink = null, PerpFacts? perp = null)
     {
         if (_botClient == null)
         {
@@ -319,6 +319,8 @@ public class TelegramService : ITelegramService
             NotificationType.Callout or NotificationType.Repost or NotificationType.Reply => u.NotifyPumpCallouts,
             NotificationType.CUSTOM_Trending => u.NotifyTrending,
             NotificationType.CUSTOM_Lock => u.NotifyLocks && LockPasses(u, lockFacts),
+            NotificationType.CUSTOM_Perp => u.NotifyPerps && PerpPasses(u, perp) && (perp == null || perp.PeakUsd >= (double)u.PerpMinUsd),
+            NotificationType.CUSTOM_PerpTrending => u.NotifyPerpTrending && PerpPasses(u, perp),
             _ => true
         } && u.SetupState != SetupStates.Held).ToList();   // a new or returning user gets nothing until they pick whose alerts they want
 
@@ -412,9 +414,20 @@ public class TelegramService : ITelegramService
         if (notificationType == NotificationType.CUSTOM_Lock && !string.IsNullOrEmpty(contractAddress))
             (fullMessage, obfuscatedMessage) = LockMessages(notification.Message, contractAddress, chain, ticker, extraLink);
 
+        // A callout of a perp or of a prediction market: no contract and no chain, so no coin links either.
+        if (perp == null && !string.IsNullOrEmpty(extraLink) && string.IsNullOrEmpty(contractAddress))
+        {
+            fullMessage = $"{processedMessage}\n\n🔗 {extraLink}";
+            obfuscatedMessage = $"{HideAmounts(BuildObfuscatedText(notification.Message, traderHandle, ticker, null))}\n\n🔗 {extraLink.Split(" | ")[0]}\n\n{SubscribeFooter}";
+        }
+
+        // Perps have no contract and no chain: the text and the market's page.
+        if (perp != null)
+            (fullMessage, obfuscatedMessage) = PerpMessages(processedMessage, BuildObfuscatedText(notification.Message, traderHandle, ticker, null), perp);
+
         // Global per-platform prefix — 👀 mirrors the FOMO logo, 💊 marks Pump-sourced
         // notifications. TRENDING and LOCK alerts come from neither platform, so they skip it entirely.
-        if (notificationType is not (NotificationType.CUSTOM_Trending or NotificationType.CUSTOM_Lock))
+        if (notificationType is not (NotificationType.CUSTOM_Trending or NotificationType.CUSTOM_Lock or NotificationType.CUSTOM_PerpTrending))
         {
             var platformPrefix = platform == Platform.Pump ? "💊" : "👀";
             fullMessage = $"{platformPrefix} | {fullMessage}";
@@ -451,11 +464,12 @@ public class TelegramService : ITelegramService
             MarketCapAtNotification = marketCap.HasValue ? (decimal)marketCap.Value : null,
             Type = notificationType,
             Platform = platform,
-            FK_WsEvent_WsId = fomoWsTradeId
+            FK_WsEvent_WsId = fomoWsTradeId,
+            PerpEventId = perp?.EventId
         };
         // The web feed gets it now, ahead of the DB write and the Telegram fan-out.
         // feedUsd is only what the feed card shows (a repost/reply's bag size); usdAmount alone drives the per-user minimum above.
-        _feed.Publish(notificationRecord, users.Select(u => u.ChatId), feedUsd ?? usdAmount, tokenImage, traderImage);
+        _feed.Publish(notificationRecord, users.Select(u => u.ChatId), feedUsd ?? usdAmount, tokenImage, traderImage, perp);
         var publishedMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();   // stage stamp: the web feed has it
 
         dbContext.Notifications.Add(notificationRecord);
@@ -850,6 +864,21 @@ public class TelegramService : ITelegramService
 {SubscribeFooter}";
         return (full, free);
     }
+
+    // The free version keeps who, which side and the leverage; the market, its price and every amount stay hidden.
+    public static (string Full, string Free) PerpMessages(string processed, string freeText, PerpFacts perp)
+    {
+        var full = $"{processed}\n\n🔗 PERP | [Hyperliquid]({perp.Url})";
+        var free = $"{HideAmounts(freeText)}\n\n🔗 PERP\n\n{SubscribeFooter}";
+        return (full, free);
+    }
+    // "$37.5k" -> "$•••"; percentages stay
+    public static string HideAmounts(string text) => System.Text.RegularExpressions.Regex.Replace(text, @"\$[\d,]+(?:\.\d+)?[km]?\+?", "$•••");
+
+    // While perps are being tried (PerpAlerts=owner) only the owner and the users with the feature get them.
+    private bool PerpPasses(Models.User u, PerpFacts? perp) => perp == null || perp.Everyone || u.Id == _settings.OwnerUserId || HasFeature(u, PerpService.Feature);
+    public static bool HasFeature(Models.User u, string feature) =>
+        (u.Features ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Contains(feature, StringComparer.OrdinalIgnoreCase);
 
     // A lock alert reaches this user only within their own limits (set on /manage). Unknown facts never filter anyone out.
     private static bool LockPasses(Models.User u, LockFacts? f)

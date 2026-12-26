@@ -23,6 +23,19 @@ export async function postStructured(req: StructuredNotificationRequest): Promis
   }
 }
 
+/** A perp position opened, changed or closed by a followed trader, exactly as FOMO sent it. */
+export async function postPerp(payload: Record<string, unknown>): Promise<void> {
+  try {
+    await fetch(`${BACKEND_URL}/api/notifications/perp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ platform: 'Fomo', recvAtMs: Date.now(), payload }),
+    });
+  } catch (err) {
+    console.error(`${ts()} [client] ❌ perp POST failed for id=${String(payload.id)}:`, String(err).slice(0, 160));
+  }
+}
+
 // What the sidecar says about itself with each heartbeat, for the backend's watchdog. A sidecar whose page lost its login keeps
 // sending heartbeats all the same: on 2026-11-18 that went unseen for 10 hours, so the heartbeat now says whether the page is live.
 export interface SidecarStatus {

@@ -31,6 +31,7 @@ telegram-bot/TelegramBot/event-archive/
 
 # pump sidecar runtime logs (latency trail, followed traders' trades)
 pump-ws-sidecar/logs/
+fomo-ws-sidecar/logs/
 candle-profile/
 
 # X Major Interaction sidecar: its data (handles, alerts, Axiom lists), secrets and deps stay on the box

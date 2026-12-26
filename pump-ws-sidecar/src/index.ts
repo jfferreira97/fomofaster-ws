@@ -9,6 +9,7 @@ import { logPumpTrade, tradeFromEvent, tradeFromItem, type PumpTradeRecord } fro
 import { startControlServer } from './control';
 import { startTradeWatch, type TradeWatcher } from './tradeWatch';
 import { startLogRetention } from './logRetention';
+import { handPerpTrade, isPerpMarket, isPerpTrade } from './perps';
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 
@@ -443,6 +444,7 @@ async function session(firstRun: boolean): Promise<void> {
     // server's memoized first page (maxAgeSeconds) can have changed, only if the first found nothing.
     ring = (ev: StreamEvent) => {
       if (ev.kind === 'trade') {
+        if (isPerpTrade(ev.raw)) { handPerpTrade(ev.raw, ev.receivedAtMs, () => livePage); return; }
         // Self-contained: the site itself inserts a trade straight from the event, so no fetch is needed and
         // the alert can leave within a few hundred ms of the trade.
         const rec = tradeFromEvent(ev.raw, ev.receivedAtMs);
@@ -470,6 +472,15 @@ async function session(firstRun: boolean): Promise<void> {
       // fetches for it either, so it goes out straight from the event, with no request and no wait for the feed to catch up.
       if (ev.kind === 'callout') {
         const item = calloutFromEvent(ev.raw);
+        // The live event of a perp callout does not say long or short: only the feed's row does. Fetch that row (twice at most, the
+        // first page may still be the memoized one) and fall back to the live event if it never shows up.
+        if (item && isPerpMarket(item.chainId, item.coinMint)) {
+          const id = item.callout?.calloutId ?? '';
+          void pollOnce('ring:perp-callout');
+          setTimeout(() => { if (!claimed.has(id)) void pollOnce('ring-perp-followup'); }, Math.max(1_200, lastMaxAgeS * 1_000 + 300));
+          setTimeout(() => ingest(item, ev.receivedAtMs, 'via=stream-late'), 7_000);
+          return;
+        }
         if (item) { ingest(item, ev.receivedAtMs, 'via=stream'); return; }
       }
       // Reposts and replies only name the original callout (not its author or thesis), so those still need the feed.

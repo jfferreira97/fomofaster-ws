@@ -1,11 +1,11 @@
 import { readdir, unlink } from 'fs';
 import { join } from 'path';
 
-// The daily files in ./logs (timing-YYYY-MM-DD.log, trades-YYYY-MM-DD.jsonl) are ~20 MB a day and nothing reads them
+// The daily files in ./logs (timing-YYYY-MM-DD.log, trades- and perps-YYYY-MM-DD.jsonl) are ~20 MB a day and nothing reads them
 // back: the trades are in the backend's database too. Keep the last 14 days. Other files there are left alone.
 const LOG_DIR = join(__dirname, '..', 'logs');
 const KEEP_DAYS = 14;
-const DAILY = /^(?:timing|trades)-(\d{4}-\d{2}-\d{2})\.(?:log|jsonl)$/;
+const DAILY = /^(?:timing|trades|perps)-(\d{4}-\d{2}-\d{2})\.(?:log|jsonl)$/;
 
 export function pruneOldLogs(): void {
   const cutoff = new Date(Date.now() - KEEP_DAYS * 86_400_000).toISOString().slice(0, 10);

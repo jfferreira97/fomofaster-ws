@@ -42,6 +42,11 @@ public class User
     public bool NotifyLocks { get; set; } = true;
     // X Major Interaction alerts in Telegram (a big X account touching an existing project); the user's own mutes are XMajorDismissals.
     public bool NotifyXMajor { get; set; } = true;
+    // Perps alerts (PerpService): positions of the traders the user follows, from the position size they set, and several traders on
+    // the same side of a market. Separate from the coin settings: a perp has no market cap and no contract.
+    public bool NotifyPerps { get; set; } = true;
+    public bool NotifyPerpTrending { get; set; } = true;
+    public decimal PerpMinUsd { get; set; } = 1000m;
     // First setup (SetupService): 0 = done, 1 = not done but alerts keep coming, 2 = not done and nothing is sent yet.
     public int SetupState { get; set; }
     // Features being tried before everyone gets them, comma separated ("xmajor"). The owner always has every one.

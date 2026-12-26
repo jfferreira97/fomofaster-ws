@@ -1252,6 +1252,7 @@
 /* ---------- Add a trader: accounts found as you type ---------- */
 .sg-drop { grid-column: 1 / -1; margin: 2px 0 0; border: 1px solid var(--border); border-radius: var(--radius);
            background: var(--surface-2); max-height: 236px; overflow-y: auto; overscroll-behavior: contain; }
+#perpPanel[hidden] { display: none; }
 .sg-drop[hidden] { display: none; }
 .sg-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; background: none; border: 0;
            border-bottom: 1px solid var(--border); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
@@ -1539,6 +1540,23 @@
                     </div>
                 </div>
 
+                <div class="panel" id="perpPanel" hidden>
+                    <div class="panel-head">
+                        <div class="panel-title">📊 Perps</div>
+                    </div>
+                    <div class="panel-body general" style="margin-top:0;border-top:none">
+                        <div class="field-hint" style="margin-bottom:10px">Longs and shorts of the <b>FOMO</b> and <b>pump.fun</b> traders you follow: opened, added, cut, closed, flipped, liquidated. Trending is 3 or more traders newly on the same side of a market.</div>
+                        <div class="chip-grid" id="perpGrid"></div>
+                        <div class="field-row">
+                            <div>
+                                <div class="field-label">Min position size ($)</div>
+                                <div class="field-hint">Leverage included. Empty = any size</div>
+                            </div>
+                            <input type="number" id="perpMinUsd" min="0" step="500" placeholder="any" inputmode="decimal" style="width:110px">
+                        </div>
+                    </div>
+                </div>
+
                 <div class="panel">
                     <div class="panel-head">
                         <div class="panel-title">🔒 Lock Alerts</div>
@@ -1741,6 +1759,7 @@ const API = window.location.origin;
 let allTraders = [];
 let currentPlatform = 'all';
 let currentSettings = null;
+let hasPerps = false;
 let currentChains = [];
 let currentPage = 1;
 let pageSize = 100;                 // rows per page; 'all' shows everything
@@ -1926,6 +1945,7 @@ function showApp(me) {
     renderFilters();
 
     currentSettings = me.settings;
+    hasPerps = !!me.perps;
     settingsSaved = JSON.parse(JSON.stringify(currentSettings));
     lockSettings = me.locks || {};
     renderLockFields();
@@ -2460,7 +2480,16 @@ function renderSettings() {
     document.getElementById('xmGrid').innerHTML =
         `<button class="chip full ${xmOn ? 'on' : ''}" data-field="notifyXMajor" aria-pressed="${xmOn}">𝕏 Major Interactions: ${onOff(xmOn)}</button>`;
 
-    document.querySelectorAll('#settingsGrid .chip, #generalGrid .chip, #lockGrid .chip, #xmGrid .chip')
+    document.getElementById('perpPanel').hidden = !hasPerps;
+    const perpOn = currentSettings.notifyPerps !== false, perpTrendOn = currentSettings.notifyPerpTrending !== false;
+    document.getElementById('perpGrid').innerHTML =
+        `<button class="chip full ${perpOn ? 'on' : ''}" data-field="notifyPerps" aria-pressed="${perpOn}">📊 Perps Alerts: ${onOff(perpOn)}</button>
+         <button class="chip full ${perpTrendOn ? 'on' : ''}" data-field="notifyPerpTrending" aria-pressed="${perpTrendOn}">🔥 Perps Trending: ${onOff(perpTrendOn)}</button>`;
+    const perpMin = document.getElementById('perpMinUsd');
+    perpMin.disabled = !perpOn;
+    if (document.activeElement !== perpMin) perpMin.value = currentSettings.perpMinUsd > 0 ? currentSettings.perpMinUsd : '';
+
+    document.querySelectorAll('#settingsGrid .chip, #generalGrid .chip, #lockGrid .chip, #xmGrid .chip, #perpGrid .chip')
         .forEach(btn => btn.addEventListener('click', onSettingToggle));
 }
 
@@ -2510,11 +2539,12 @@ function saveSettings() {
     return settingsSaving;
 }
 
-const DEFAULT_ON = ['notifyLocks', 'notifyXMajor'];   // a page cached from before the switch existed has no value: that reads as on
+const DEFAULT_ON = ['notifyLocks', 'notifyXMajor', 'notifyPerps', 'notifyPerpTrending'];   // a page cached from before the switch existed has no value: that reads as on
 const SETTING_NAMES = {
     autoFollowFomoTraders: 'FOMO auto-follow', notifyFomoBuySell: 'FOMO transaction alerts', notifyFomoThesis: 'FOMO thesis alerts',
     autoFollowPumpTraders: 'Pump.fun auto-follow', notifyPumpBuySell: 'Pump.fun transaction alerts', notifyPumpCallouts: 'Pump.fun callout alerts',
     notifyTrending: 'Trending alerts', notifyLocks: 'Lock alerts', notifyXMajor: 'X Major Interactions',
+    notifyPerps: 'Perps alerts', notifyPerpTrending: 'Perps trending alerts',
 };
 async function onSettingToggle(e) {
     const field = e.currentTarget.dataset.field;
@@ -2610,6 +2640,15 @@ async function saveLockFields() {
     showToast("Couldn't save the lock limits. Put back as they were.");
 }
 LOCK_FIELDS.forEach(([id]) => document.getElementById(id).addEventListener('change', saveLockFields));
+
+document.getElementById('perpMinUsd').addEventListener('change', async (e) => {
+    const v = parseFloat(e.target.value);
+    currentSettings.perpMinUsd = Number.isFinite(v) && v > 0 ? v : 0;
+    if (await saveSettings()) { showToast('Minimum position size saved', 1800, { kind: 'ok' }); return; }
+    currentSettings.perpMinUsd = settingsSaved.perpMinUsd;
+    e.target.value = currentSettings.perpMinUsd > 0 ? currentSettings.perpMinUsd : '';
+    showToast("Couldn't save the minimum size. Put back as it was.");
+});
 
 document.getElementById('repeatWindowInput').addEventListener('change', async (e) => {
     currentSettings.repeatWindowMinutes = parseInt(e.target.value, 10) || 0;

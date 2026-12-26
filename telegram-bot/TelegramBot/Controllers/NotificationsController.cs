@@ -17,6 +17,7 @@ public class NotificationsController : ControllerBase
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ConfluenceService _confluenceService;
     private readonly AppConfigService _appConfig;
+    private readonly PerpService _perps;
     private readonly ILogger<NotificationsController> _logger;
 
     public NotificationsController(
@@ -26,6 +27,7 @@ public class NotificationsController : ControllerBase
         IHttpClientFactory httpClientFactory,
         ConfluenceService confluenceService,
         AppConfigService appConfig,
+        PerpService perps,
         ILogger<NotificationsController> logger)
     {
         _telegramService = telegramService;
@@ -34,6 +36,7 @@ public class NotificationsController : ControllerBase
         _httpClientFactory = httpClientFactory;
         _confluenceService = confluenceService;
         _appConfig = appConfig;
+        _perps = perps;
         _logger = logger;
     }
 
@@ -335,6 +338,15 @@ public class NotificationsController : ControllerBase
         }
     }
 
+    // Perps of both platforms, raw as the sidecar got them: PerpService reads, merges and deduplicates them.
+    public record PerpEventRequest(Platform Platform, long RecvAtMs, JsonElement Payload);
+    [HttpPost("perp")]
+    public IActionResult ReceivePerp([FromBody] PerpEventRequest req)
+    {
+        _perps.Enqueue(req.Platform, req.RecvAtMs, req.Payload.Clone());
+        return Ok(new { accepted = true });
+    }
+
     [HttpPost("pump-structured")]
     public async Task<IActionResult> ReceiveStructuredPumpNotification([FromBody] StructuredPumpNotificationRequest req)
     {
@@ -376,6 +388,29 @@ public class NotificationsController : ControllerBase
                 _ => $"{req.Symbol}{mc} — {req.ActorHandle}"
             };
 
+            // A perps market or a prediction market has no market cap and no contract, and the live event of one names no symbol.
+            var isPerp = PerpService.IsPerpMarket(req.ChainId, req.CoinMint);
+            var isPrediction = req.ChainId == 0 && req.CoinMint.StartsWith("0x", StringComparison.OrdinalIgnoreCase) && req.MarketCap is not > 0;
+            var ticker = req.Symbol;
+            var positionUsd = req.PositionCostBasisUsd;
+            if (isPerp || isPrediction)
+            {
+                ticker = isPerp ? PerpService.SymbolOf(req.CoinMint) : RawString(pumpEvent?.RawJson, "coinName") ?? "Prediction";
+                if (ticker.Length > 50) ticker = ticker[..49] + "…";
+                var name = isPerp ? ticker + " PERP" : ticker;
+                var (position, usd) = isPerp ? PerpService.CalloutPosition(pumpEvent?.RawJson) : (null, null);
+                positionUsd = usd ?? positionUsd;
+                if (isPerp) _perps.RememberImage(req.CoinMint, RawString(pumpEvent?.RawJson, "coinImage"));
+                message = req.Kind switch
+                {
+                    "callout" => $"{name} callout by {req.ActorHandle}:{(position != null ? $" {position}" : "")}\n\n{req.Thesis}"
+                        + (positionUsd is > 0 ? $"\n\nCurrent ${ticker} position by {req.ActorHandle}: ${positionUsd:N0}" : ""),
+                    "repost" => $"{name} 🔁 {req.ActorHandle} reposted {req.OriginalAuthorHandle}'s callout:\n\n{req.Thesis}",
+                    "reply" => $"{name} 💬 {req.ActorHandle} replied on {req.OriginalAuthorHandle}'s callout:\n\n{req.ReplyContent}",
+                    _ => $"{name}: {req.ActorHandle}"
+                };
+            }
+
             await _traderService.AddOrUpdateTraderAsync(req.ActorHandle, Platform.Pump);
 
             // pump.fun sends the actor's position only on callouts. A repost or reply card shows the trader's bag in that coin,
@@ -384,18 +419,19 @@ public class NotificationsController : ControllerBase
 
             await _telegramService.SendNotificationToAllUsersAsync(
                 new NotificationRequest { Message = message },
-                contractAddress: req.CoinMint,
+                contractAddress: isPerp || isPrediction ? null : req.CoinMint,
                 chain: chain,
                 traderHandle: req.ActorHandle,
-                ticker: req.Symbol,
-                marketCap: req.MarketCap,
+                ticker: ticker,
+                marketCap: isPerp || isPrediction ? null : req.MarketCap,
                 notificationType: notifType,
                 platform: Platform.Pump,
-                usdAmount: req.PositionCostBasisUsd,
+                usdAmount: positionUsd,
                 tokenImage: RawString(pumpEvent?.RawJson, "coinImage"),
                 traderImage: RawString(pumpEvent?.RawJson, "author", "profileImage"),
                 trace: new AlertTrace("callout", new DateTimeOffset(DateTime.SpecifyKind(req.CreatedAt, DateTimeKind.Utc)).ToUnixTimeMilliseconds(), null, arrivedMs),
-                feedUsd: feedBag
+                feedUsd: feedBag,
+                extraLink: isPerp ? $"PERP | [Hyperliquid]({PerpService.UrlOf(req.CoinMint)})" : isPrediction ? "PREDICTION" : null
             );
 
             // Non-blocking hand-off to confluence detection (TRENDING alerts) — callouts

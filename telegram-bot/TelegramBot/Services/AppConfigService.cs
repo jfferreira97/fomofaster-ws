@@ -29,6 +29,8 @@ public class AppConfigService
         // Rollout switch for pump transactions: off | owner (canary: a sample goes to PumpTradeCanaryChatId only) | on (everyone who follows the trader and has the setting on)
         ["PumpTradeAlerts"]                    = "owner",
         ["PumpTradeCanaryChatId"]              = "",
+        // Rollout switch for perps alerts: off | owner (the owner and users with the "perps" feature) | on
+        [PerpService.ModeKey]                  = "off",
     };
 
     public AppConfigService(IServiceProvider serviceProvider, ILogger<AppConfigService> logger)

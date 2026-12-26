@@ -228,6 +228,12 @@ a.nm:hover{text-decoration:underline}
 .r.lock .sym{flex:0 0 auto;max-width:9em}
 .r.lock .dsk .c-tk .tag{display:none}   /* the 🔒 Streamflow name already says it is a lock: its room goes to the ticker and the age */
 .lsum .lsage{display:none}
+/* perps: green for longs, red for shorts; the side and leverage by the market's name */
+.r.perp{--c:var(--buy)} .r.perp.short{--c:var(--sell)}
+.side{flex:none;font:700 9.5px/1 var(--mono);letter-spacing:.04em;padding:3px 5px;border-radius:4px;white-space:nowrap;color:var(--buy);background:color-mix(in srgb,var(--buy) 15%,transparent)}
+.side.s{color:var(--sell);background:color-mix(in srgb,var(--sell) 15%,transparent)}
+.r.perp .dsk .c-tk .tag{display:none}   /* the side already says it is a perp */
+.psum .did{color:var(--tx)} .up{color:var(--buy)!important;font-weight:700} .dn{color:var(--sell)!important;font-weight:700}
 /* links in a call's text, and an X post's preview under it */
 .lnk{color:#7db6ff;text-decoration:underline;text-decoration-color:rgba(125,182,255,.35);text-underline-offset:2px;border-radius:3px;word-break:break-all;transition:color .1s,text-decoration-color .1s,background-color .1s}
 .lnk:hover{color:#b3d4ff;text-decoration-color:currentColor;background:rgba(125,182,255,.12)}
@@ -494,6 +500,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
   .dsk .c-tx .tg{display:grid}
   .r.x .drop{display:block;padding:0 10px 10px 52px}
   .drop .lsum{display:block}
+  .r.perp .drop{display:block;padding:0 10px 10px 52px} .r.perp:not(.x) .drop .lsum{margin-bottom:0}
   .r.lock .dsk .c-tk .tage{display:none}   /* narrow: no room by the ticker, the age goes on the headline under the line */
   .lsum .lsage{display:inline}
   .dsk .c-tr{gap:6px} .dsk .c-tr .who{width:18px;height:18px} .dsk .nm{font-size:13px}   /* a little smaller, so the whole name fits and the coin keeps its room */
@@ -509,7 +516,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
   .thead,.dsk{grid-template-columns:28px min(var(--trw,100px),36vw) minmax(0,1fr) 20px 52px 50px;column-gap:6px;padding:0 8px}
   .dsk .c-tk .ch{padding:2px 3px;font-size:9px}
   .thead{font-size:10.5px}
-  .r.x .drop{padding:0 8px 10px 42px}
+  .r.x .drop,.r.perp .drop{padding:0 8px 10px 42px}
   .dsk .c-age{font-size:11px}
   .dsk .c-tr{gap:5px} .dsk .c-tr .who{width:16px;height:16px} .dsk .nm{font-size:12.5px}
   .dsk .c-tk{gap:4px} .dsk .c-tk .coin{width:20px;height:20px}
@@ -533,6 +540,8 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
   .r:not(.xmr):not(.fire) .dsk:has(>.c-am:empty)>.c-tk,.r:not(.xmr):not(.fire) .dsk:not(:has(>.c-tx>.tg))>.c-tk{grid-column:3 / span 2}
   .r:not(.xmr):not(.fire) .dsk:has(>.c-tx>.tg):has(>.c-am:empty)>.c-am,.r:not(.xmr):not(.fire) .dsk:not(:has(>.c-tx>.tg))>.c-tx{display:none}
   .r:not(.xmr) .dsk>.c-mc{grid-column:6}
+  /* a perps row has no market cap: that cell takes the fold button, and the market's name gets the room */
+  .r.perp .dsk>.c-tk{grid-column:3 / span 2} .r.perp .dsk>.c-tx{grid-column:6;grid-row:1;justify-content:flex-end} .r.perp .dsk>.c-am{grid-column:5;grid-row:1} .r.perp .dsk>.c-mc{display:none}
   /* a trending row has no single trader: the coin starts in that column, so its chip does not sit under the fold button */
   .r.fire .dsk>.c-tr:not([data-tr]){display:none}
   .r.fire .dsk>.c-tr:not([data-tr])+.c-tk{grid-column:2 / span 2}
@@ -622,15 +631,15 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
 
   // The tabs are the type filter. typeKey groups the alert types for the tabs and for the sound.
   // "Calls/Thesis": FOMO only sends theses; pump.fun sends calls, and reposts and replies of calls, which land here too.
-  const TYPES = { buy: ['Buys', ['Buy']], sell: ['Sells', ['Sell']], call: ['Calls/Thesis', ['Callout', 'Thesis', 'Repost', 'Reply']], fire: ['Trending', ['CUSTOM_Trending']], lock: ['Locks', ['CUSTOM_Lock']] };
-  const TAB_TIP = { call: 'pump.fun calls, with their reposts and replies, and FOMO theses' };
+  const TYPES = { buy: ['Buys', ['Buy']], sell: ['Sells', ['Sell']], call: ['Calls/Thesis', ['Callout', 'Thesis', 'Repost', 'Reply']], fire: ['Trending', ['CUSTOM_Trending']], lock: ['Locks', ['CUSTOM_Lock']], perp: ['Perps', ['CUSTOM_Perp', 'CUSTOM_PerpTrending']] };
+  const TAB_TIP = { call: 'pump.fun calls, with their reposts and replies, and FOMO theses', perp: 'Longs and shorts of the traders you follow, and markets several of them went into' };
   const typeKey = (t) => Object.keys(TYPES).find((k) => TYPES[k][1].includes(t)) || 'other';
-  const TABS = [['all', 'All'], ...Object.keys(TYPES).map((k) => [k, TYPES[k][0]])];
+  const TABS = [['all', 'All'], ...Object.keys(TYPES).filter((k) => k !== 'perp').map((k) => [k, TYPES[k][0]])];   // Perps joins once the server says the reader has them
   const TAB_SHORT = { xmajor: '𝕏 Major' };   // the label a stacked (narrow) tab bar uses instead
   const CALLISH = new Set(['Callout', 'Thesis', 'Repost', 'Reply']);
-  const cls = (t) => t === 'Buy' ? 'buy' : t === 'Sell' ? 'sell' : t === 'Thesis' ? 'thesis' : (t === 'Reply' || t === 'Repost') ? 'reply' : t === 'CUSTOM_Trending' ? 'fire' : t === 'CUSTOM_Lock' ? 'lock' : 'call';
-  const TAG = { Buy: 'buy', Sell: 'sell', Callout: 'call', Thesis: 'thesis', Reply: 'reply', Repost: 'repost', CUSTOM_Trending: 'trend', CUSTOM_Lock: 'lock' };
-  const TYPE_LABEL = { Buy: 'buy', Sell: 'sell', Callout: 'call', Thesis: 'thesis', Repost: 'repost', Reply: 'reply', CUSTOM_Trending: 'trending', CUSTOM_Lock: 'lock', Deposit: 'deposit', Verified: 'verified' };
+  const cls = (t) => t === 'Buy' ? 'buy' : t === 'Sell' ? 'sell' : t === 'Thesis' ? 'thesis' : (t === 'Reply' || t === 'Repost') ? 'reply' : t === 'CUSTOM_Trending' || t === 'CUSTOM_PerpTrending' ? 'fire' : t === 'CUSTOM_Lock' ? 'lock' : t === 'CUSTOM_Perp' ? 'perp' : 'call';
+  const TAG = { Buy: 'buy', Sell: 'sell', Callout: 'call', Thesis: 'thesis', Reply: 'reply', Repost: 'repost', CUSTOM_Trending: 'trend', CUSTOM_Lock: 'lock', CUSTOM_Perp: 'perp', CUSTOM_PerpTrending: 'perps trend' };
+  const TYPE_LABEL = { Buy: 'buy', Sell: 'sell', Callout: 'call', Thesis: 'thesis', Repost: 'repost', Reply: 'reply', CUSTOM_Trending: 'trending', CUSTOM_Lock: 'lock', CUSTOM_Perp: 'perp', CUSTOM_PerpTrending: 'perps trending', Deposit: 'deposit', Verified: 'verified' };
 
   const st = {
     sound: store.get('sound', false), notif: store.get('notif', false), term: store.get('term', 'axiom'),
@@ -641,7 +650,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
     // 'xmajor' is a category like the others (it is only there once the server says the reader has the tab); an older saved tab 'xmajor' reads as it alone
     sel: (() => { const v = store.get('sel', null), ks = Array.isArray(v) ? v.filter((k) => TYPES[k] || k === 'xmajor') : [];   // a saved key that is gone reads as All
       if (store.get('tab', null) === 'xmajor') return new Set(['xmajor']);
-      return ks.length && !(ks.length === Object.keys(TYPES).length && !ks.includes('xmajor')) ? new Set(ks) : null; })(),
+      return ks.length && !(ks.length === Object.keys(TYPES).length - (ks.includes('perp') ? 0 : 1) && !ks.includes('xmajor')) ? new Set(ks) : null; })(),
     fold: store.get('fold', false)   // calls / theses shown whole unless the reader folded them
   };
   const save = () => {
@@ -710,7 +719,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
   const inTab = (a, id) => id === 'all' || (TYPES[id] && TYPES[id][1].includes(a.type));
   // X Major Interactions is a category like Buys or Locks. Picked alone it is its own view (the last 7 days, its own columns); picked with
   // others (All included) its alerts that arrive live sit in the feed between the others.
-  const catKeys = () => [...Object.keys(TYPES), ...(st.xm ? ['xmajor'] : [])];
+  const catKeys = () => [...Object.keys(TYPES).filter((k) => k !== 'perp' || st.perps), ...(st.xm ? ['xmajor'] : [])];
   const xmSolo = () => !!st.xm && !!st.sel && st.sel.size === 1 && st.sel.has('xmajor');
   const xmMixed = () => !!st.xm && !xmSolo() && (!st.sel || st.sel.has('xmajor'));
   const inSel = (a) => !st.sel || st.sel.has(typeKey(a.type));   // the categories picked in the tabs
@@ -748,7 +757,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
   const ownPage = (a) => !a.ca ? null
     : st.term === 'fomo' ? (FOMO_CHAIN[a.chain] ? 'https://fomo.family/tokens/' + FOMO_CHAIN[a.chain] + '/' + encodeURIComponent(a.ca) : null)
     : st.term === 'pump' ? 'https://pump.fun/coin/' + encodeURIComponent(a.ca) : null;
-  const openUrl = (a) => { const l = a.links; return l ? (ownPage(a) || l[st.term] || l.dex || l.axiom || l.padre || null) : null; };
+  const openUrl = (a) => { if (a.pp) return a.pp.url || null; const l = a.links; return l ? (ownPage(a) || l[st.term] || l.dex || l.axiom || l.padre || null) : null; };
 
   // pieces shared by the phone and the desktop layout (each call makes a fresh element)
   const coinEl = (a) => {
@@ -780,17 +789,18 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
   const copyEl = (a) => a.ca ? copyBtn(a.ca, 'Copy contract', 'copy') : null;
   const nameEl = (a) => {
     if (a.type === 'CUSTOM_Lock') return el('span', 'nm', '🔒 Streamflow');
-    if (!a.trader) return el('span', 'nm hid', a.type === 'CUSTOM_Trending' ? '' : 'trader hidden');
+    if (!a.trader) return el('span', 'nm hid', a.type === 'CUSTOM_Trending' || a.type === 'CUSTOM_PerpTrending' ? '' : 'trader hidden');
     if (!a.profile) return el('span', 'nm', a.trader);
     const n = el('a', 'nm', a.trader); n.href = a.profile; n.target = '_blank'; n.rel = 'noopener noreferrer'; n.addEventListener('click', (e) => e.stopPropagation()); return n;
   };
   const amountEl = (a) => {   // the value; on a call it is the caller's position, said small and centred under the number
     const isTrade = a.type === 'Buy' || a.type === 'Sell';
     if (a.usd != null) { const vb = el('div', 'valbox'); vb.append(el('div', 'amt', money(a.usd))); if (CALLISH.has(a.type)) vb.append(el('div', 'pos', '(position size)')); else if (a.type === 'CUSTOM_Lock') vb.append(el('div', 'pos', '(locked)')); return vb; }
+    if (a.type === 'CUSTOM_Perp') { const vb = el('div', 'valbox'); vb.append(el('div', 'amt hid', '$•••')); return vb; }
     if (isTrade) { const vb = el('div', 'valbox'); vb.append(el('div', 'amt hid', '$•••')); return vb; }
     return null;
   };
-  const textOf = (a) => CALLISH.has(a.type) ? quote(a) : a.type === 'CUSTOM_Trending' ? trendText(a) : a.type === 'CUSTOM_Lock' ? lockText(a) : (a.type === 'Buy' || a.type === 'Sell') ? '' : (a.msg || '');
+  const textOf = (a) => CALLISH.has(a.type) ? quote(a) : a.type === 'CUSTOM_Trending' ? trendText(a) : a.type === 'CUSTOM_PerpTrending' ? trendText(a) : a.type === 'CUSTOM_Lock' ? lockText(a) : (a.type === 'Buy' || a.type === 'Sell') ? '' : (a.msg || '');
   // A lock row reads "2.42% of supply · for 16d · until Dec 1, 2026 · token 2d old": the value locked and the market cap have
   // their own columns. From the alert's two lines (the old FasterAlerts wording):
   //   🔒 2.42% of $SYM ($37.52k MC) LOCKED · 2d 4h old
@@ -850,6 +860,38 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
     if (k.born) { const g = el('span', 'lsage tage'); g.dataset.born = k.born; g.append(el('span', 'sep', ' · '), el('span', null, 'token '), el('span', 'n', span(now - k.born)), el('span', 'o', ' old')); s.append(g); }
     s.title = 'Locked: share of the supply · its value when locked · time until it unlocks';
     return s;
+  }
+  /* a perps row (a.pp): the side and leverage as a chip by the market, what happened in a line, and the numbers under it. The free feed's
+     a.pp has no market, no price and no amounts. */
+  const px = (v) => '$' + (v >= 1000 ? v.toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(+v.toPrecision(v >= 1 ? 6 : 4)));
+  const lev = (p) => p.lev ? ' ' + (+(+p.lev).toFixed(1)) + 'x' : '';
+  const sideEl = (a) => { const p = a.pp; if (!p) return null; return el('span', 'side ' + (p.side === 'short' ? 's' : 'l'), (p.side === 'short' ? 'SHORT' : 'LONG') + lev(p)); };
+  const pnlEl = (p) => {
+    if (p.pnl == null && p.pct == null) return null;
+    const up = (p.pnl ?? p.pct) >= 0, s = up ? '+' : '-', pc = p.pct != null ? s + Math.abs(p.pct).toFixed(Math.abs(p.pct) < 10 ? 1 : 0) + '%' : '';
+    return el('b', up ? 'up' : 'dn', p.pnl != null ? s + money(Math.abs(p.pnl)) + (pc ? ' (' + pc + ')' : '') : pc);
+  };
+  const least = (p, v) => money(v) + (p.more ? '+' : '');   // only part of the order was seen: at least this much
+  const PERP_DID = { open: 'opened', add: 'added', reduce: 'cut', close: 'closed', flip: 'flipped', liquidated: 'LIQUIDATED' };
+  function perpSum(a) {
+    const p = a.pp, s = el('span', 'q lsum psum'), parts = [];
+    parts.push(el('b', p.kind === 'liquidated' ? 'dn' : 'did', (PERP_DID[p.kind] || p.kind) + (p.kind === 'flip' ? ' to ' + p.side : '') + ((p.kind === 'add' || p.kind === 'reduce') && p.change ? ' ' + least(p, p.change) : '')));
+    if (p.price) parts.push('at ' + px(p.price));
+    const pnl = p.kind === 'open' || p.kind === 'add' ? null : pnlEl(p); if (pnl) parts.push(pnl);
+    if (p.held != null) parts.push('held ' + span(p.held * 1000));
+    parts.forEach((x, i) => { if (i) s.append(el('span', 'sep', ' · ')); s.append(x); });
+    return s;
+  }
+  function perpList(a) {
+    const p = a.pp, g = el('div', 'ld');
+    const row = (label, ...parts) => { const v = el('span', 'lv'); for (const x of parts.filter(Boolean)) { if (v.childNodes.length) v.append(el('span', 'sep', ' · ')); v.append(x); } if (v.childNodes.length) g.append(el('span', 'lb', label), v); };
+    const open = p.kind !== 'close' && p.kind !== 'liquidated';
+    row('Position', (p.side === 'short' ? 'Short' : 'Long') + lev(p), open ? (p.pos ? money(p.pos) + ' now' : '') : (p.peak ? least(p, p.peak) + ' at its largest' : ''));
+    if (p.kind === 'add' || p.kind === 'reduce') row(p.kind === 'add' ? 'Added' : 'Cut', p.change ? least(p, p.change) : '');
+    row('Price', p.price ? px(p.price) : '');
+    row('P&L', pnlEl(p));
+    if (p.url) { const x = el('a', null, 'Hyperliquid ↗'); x.href = p.url; x.target = '_blank'; x.rel = 'noopener noreferrer'; x.addEventListener('click', (e) => e.stopPropagation()); row('Market', x); }
+    return g;
   }
   // The token's age now, next to its name on a lock row ("3d old"); kept current by the age ticker
   const tokAgeEl = (a) => { const b = a.type === 'CUSTOM_Lock' && a.lk?.born; if (!b) return null; const x = el('span', 'tage'); x.append(el('span', 'n', span(Date.now() - b)), el('span', 'o', ' old')); x.dataset.born = b; x.title = 'Token age'; return x; };
@@ -1297,8 +1339,10 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
   // "name \u{1F48A} $1,701" (a pump.fun trader, no cap); green circle bought, red circle sold.
   const TREND_SIDE = { '\u{1F7E2}': 'b', '\u{1F534}': 's', '\u{1F48A}': 'p' };
   const TREND_RX = /^(\S+)\s*(\u{1F7E2}|\u{1F534}|\u{1F48A})?\s*(\$[\d,.]+[kKmMbB]?)?\s*(?:@\s*(avg\s+)?(\$[\d.,]+[kKmMbB]?)\s*MC)?/u;
+  const PTREND_RX = /^(\S+)\s*(\u{1F7E2}|\u{1F534})\s*(\$[\d,.•]+[kKmM]?)\s*(?:([\d.]+x)\s*)?@\s*(\$[\d,.•]+)/u;   // perps: "name 🟢 $37.5k 25x @ $49,495"
   function trendRows(a) {
     const line = (a.msg || '').split('\n')[1] || '';
+    if (a.type === 'CUSTOM_PerpTrending') return line.split(' | ').map((x) => { const m = PTREND_RX.exec(x.trim()); return m ? { name: m[1], side: TREND_SIDE[m[2]], usd: m[3], mc: '', at: (m[4] ? m[4] + ' ' : '') + '@ ' + m[5] } : null; }).filter(Boolean);
     return line.split(' | ').map((x) => {
       const m = TREND_RX.exec(x.trim());
       return m && m[1] ? { name: m[1], side: TREND_SIDE[m[2]] || '', usd: m[3] || '', avg: !!m[4], mc: m[5] || '' } : null;
@@ -1308,38 +1352,40 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
     const g = el('div', 'tl');
     for (const t of rows) {
       const n = el('span', 'tn' + (t.side ? ' ' + t.side : ''), t.name); n.title = { b: 'bought', s: 'sold', p: 'pump.fun' }[t.side] || '';
-      g.append(n, el('span', 'tu', t.usd), el('span', 'te', t.mc ? (t.avg ? 'avg ' : '@ ') + t.mc + ' MC' : ''));
+      g.append(n, el('span', 'tu', t.usd), el('span', 'te', t.at ? t.at : t.mc ? (t.avg ? 'avg ' : '@ ') + t.mc + ' MC' : ''));
     }
     return g;
   };
 
   function build(a, isNew) {
-    const r = el('div', 'r ' + cls(a.type) + (isNew ? ' new' : '')); r.dataset.id = a.id;
+    const r = el('div', 'r ' + cls(a.type) + (a.pp?.side === 'short' && a.type === 'CUSTOM_Perp' ? ' short' : '') + (isNew ? ' new' : '')); r.dataset.id = a.id;
     const txt = textOf(a);
 
     // phone
     const mob = el('div', 'mob'), tk = el('div', 'tk'); tk.append(coinEl(a)); const w = whoEl(a); if (w) tk.append(w);
     const m = el('div', 'm'), l1 = el('div', 'l1'), l2 = el('div', 'l2');
     l1.append(el('span', 'tag', TAG[a.type] || a.type.toLowerCase()), symEl(a));
+    const sd1 = sideEl(a); if (sd1) l1.append(sd1);
     if (a.chain) l1.append(chainEl(a));    // next to the coin, not on the trader's line
     const ta1 = tokAgeEl(a); if (ta1) l1.append(ta1);
     if (a.mc != null) l1.append(el('span', 'mc', money(a.mc)));
     const cp = copyEl(a); if (cp) l1.append(cp);
     if (a.type === 'CUSTOM_Lock') l2.append(nameEl(a));
-    else if (a.type !== 'CUSTOM_Trending') l2.append(nameEl(a), el('span', 'pl ' + (a.platform === 'pump' ? 'pump' : 'fomo'), a.platform === 'pump' ? 'PUMP' : 'FOMO'));
+    else if (a.type !== 'CUSTOM_Trending' && a.type !== 'CUSTOM_PerpTrending') l2.append(nameEl(a), el('span', 'pl ' + (a.platform === 'pump' ? 'pump' : 'fomo'), a.platform === 'pump' ? 'PUMP' : 'FOMO'));
     m.append(l1, l2);
     const v = el('div', 'v'), am = amountEl(a); if (am) v.append(am); v.append(ageEl(a));
     mob.append(tk, m, v);
     // A call / thesis / reply / repost is shown whole (with what it answers), or as the 2-line preview when folded.
     // A trending row shows "N traders: a · b · c", and opens into one line per trader.
     const isCall = CALLISH.has(a.type) && !!txt, ctx = isCall ? context(a) : '', full = isCall ? fullQuote(a) : '';
-    const trend = a.type === 'CUSTOM_Trending' ? trendRows(a) : [], isLock = a.type === 'CUSTOM_Lock' && !!a.lk;
-    const canOpen = isCall || trend.length > 0 || isLock;
+    const trend = a.type === 'CUSTOM_Trending' || a.type === 'CUSTOM_PerpTrending' ? trendRows(a) : [], isPerp = a.type === 'CUSTOM_Perp' && !!a.pp, isLock = a.type === 'CUSTOM_Lock' && !!a.lk;
+    const sum = isPerp ? perpSum : lockSum, more = isPerp ? perpList : lockList;   // rows with a headline and a small table under it
+    const canOpen = isCall || trend.length > 0 || isLock || isPerp;
     if (txt) {
       const tw = el('div', 'txtw'), tb = el('div', 'tb');
       if (isCall) { if (ctx) tb.append(el('div', 'ctx', '↳ ' + ctx)); tb.append(el('div', 'txt long', full), el('div', 'txt short', txt)); }
       else if (trend.length) tb.append(el('div', 'txt tsum', txt), trendList(trend));
-      else if (isLock) { const ls = lockSum(a); ls.classList.add('txt'); tb.append(ls, lockList(a)); }
+      else if (isLock || isPerp) { const ls = sum(a); ls.classList.add('txt'); tb.append(ls, more(a)); }
       else tb.append(el('div', 'txt', txt));
       tw.append(tb); if (canOpen) tw.append(tgEl(r));
       mob.append(tw);
@@ -1350,8 +1396,8 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
     const cAge = el('div', 'c-age ago', ago(a.ts)); cAge.dataset.ts = a.ts;
     const cTr = el('div', 'c-tr'); const w2 = platEl(a); if (w2) cTr.append(w2); cTr.append(nameEl(a));
     if (a.trader) cTr.dataset.tr = '1';   // hovering the trader opens their card
-    const cTk = el('div', 'c-tk'); cTk.append(coinEl(a), el('span', 'tag', TAG[a.type] || a.type.toLowerCase()), symEl(a)); if (a.chain) cTk.append(chainEl(a)); const ta2 = tokAgeEl(a); if (ta2) cTk.append(ta2); const cp2 = copyEl(a); if (cp2) cTk.append(cp2);
-    const cTx = el('div', 'c-tx'); cTx.append(isCall ? richText('span', 'q', txt, !a.locked) : isLock ? lockSum(a) : el('span', 'q', txt)); if (canOpen) cTx.append(tgEl(r));
+    const cTk = el('div', 'c-tk'); cTk.append(coinEl(a), el('span', 'tag', TAG[a.type] || a.type.toLowerCase()), symEl(a)); const sd2 = sideEl(a); if (sd2) cTk.append(sd2); if (a.chain) cTk.append(chainEl(a)); const ta2 = tokAgeEl(a); if (ta2) cTk.append(ta2); const cp2 = copyEl(a); if (cp2) cTk.append(cp2);
+    const cTx = el('div', 'c-tx'); cTx.append(isCall ? richText('span', 'q', txt, !a.locked) : isLock || isPerp ? sum(a) : el('span', 'q', txt)); if (canOpen) cTx.append(tgEl(r));
     const cAm = el('div', 'c-am'); const am2 = amountEl(a); if (am2) cAm.append(am2);
     const cMc = el('div', 'c-mc', a.mc != null ? money(a.mc) : '');
     dsk.append(cAge, cTr, cTk, cTx, cAm, cMc);
@@ -1363,13 +1409,14 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
         if (ctx) tb.append(el('div', 'ctx', '↳ ' + ctx));
         tb.append(richText('div', 'full', full, !a.locked));   // the free feed gets the link, not the post's preview (it can name the coin)
       }
-      else if (isLock) tb.append(lockSum(a), lockList(a));
+      else if (isLock || isPerp) tb.append(sum(a), more(a));
       else tb.append(trendList(trend));
       d.append(tb); r.append(d);
       if (isCall) { r._fit = true; if (ctx) r._ctx = true; }
       else r.classList.add('more', 'pmore');   // a trending row always has more (each trader's size and entry), a lock row the lock's details
       if (isLock) r._lock = true;
-      setOpen(r, (isCall || isLock) && !st.fold);   // calls and locks open unless the reader folded them all; trending rows start closed
+      setOpen(r, (isCall || isLock) && !st.fold);   // (a perps row's headline shows folded or not)
+        // calls and locks open unless the reader folded them all; trending rows start closed
     }
     r.addEventListener('click', () => {
       const s = window.getSelection?.(); if (s && !s.isCollapsed && r.contains(s.anchorNode)) return;   // selecting text to copy it is not a click on the coin
@@ -2085,7 +2132,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
   }
   function connect() {
     es = new EventSource('/api/feed/stream');
-    es.addEventListener('hello', (ev) => { const h = JSON.parse(ev.data); track('tier:' + h.tier); setTier(h.tier, h.delaySec); dot.className = 'dot live'; dot.title = 'live'; backoff = 1000; });
+    es.addEventListener('hello', (ev) => { const h = JSON.parse(ev.data); track('tier:' + h.tier); if (h.perps && !st.perps) { st.perps = true; const i = TABS.findIndex(([k]) => k === 'xmajor'); TABS.splice(i < 0 ? TABS.length : i, 0, ['perp', 'Perps']); renderTabs(); } setTier(h.tier, h.delaySec); dot.className = 'dot live'; dot.title = 'live'; backoff = 1000; });
     es.addEventListener('backlog', (ev) => { backlogBuf.push(JSON.parse(ev.data)); clearTimeout(backlogTimer); backlogTimer = setTimeout(flushBacklog, 60); });
     es.addEventListener('alert', (ev) => { flushBacklog(); add(JSON.parse(ev.data), true); });
     es.addEventListener('xm', () => { if (st.xm) xmLoad(); });   // a new X Major alert (or its post's card): reload the tab now

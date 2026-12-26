@@ -79,6 +79,8 @@ builder.Services.AddSingleton<TrendingTunerService>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<TrendingTunerService>()); // which traders count towards TRENDING (daily) and how many it takes (weekly)
 builder.Services.AddSingleton<ConfluenceService>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<ConfluenceService>()); // Multi-trader confluence -> TRENDING alerts
+builder.Services.AddSingleton<PerpService>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<PerpService>()); // perps of the followed traders on FOMO and pump.fun -> PERP alerts
 builder.Services.AddSingleton<StreamflowLockService>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<StreamflowLockService>()); // new Streamflow locks on Solana -> LOCK alerts
 builder.Services.AddSingleton<WebAnalyticsService>(); // first-party landing-site analytics + /start attribution

@@ -82,6 +82,19 @@ export async function postPumpTrade(req: StructuredPumpTradeRequest): Promise<vo
   }
 }
 
+/** A perp trade by a followed trader, exactly as pump.fun sent it (see perps.ts). */
+export async function postPerp(payload: unknown, recvAtMs: number): Promise<void> {
+  try {
+    await fetch(`${BACKEND_URL}/api/notifications/perp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ platform: 'Pump', recvAtMs, payload }),
+    });
+  } catch (err) {
+    console.error(`${ts()} [client] ❌ POST /api/notifications/perp failed:`, String(err).slice(0, 160));
+  }
+}
+
 // What the sidecar says about itself with each heartbeat, for the backend's watchdog. A sidecar that is running but logged out
 // sends heartbeats all the same: on 2026-11-18 that went unseen for 8 hours, so the heartbeat now says whether the login works.
 export interface SidecarStatus {
