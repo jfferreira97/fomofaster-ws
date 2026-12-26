@@ -607,7 +607,7 @@ public class TelegramService : ITelegramService
     private static bool HasFullAccessNow(Models.User u) =>
         u.IsRN4L || (u.IsRegisteredNurse && u.RNExpiresAt > DateTime.UtcNow) || (u.TrialExpiresAt.HasValue && u.TrialExpiresAt.Value > DateTime.UtcNow);
 
-    // X Major Interaction: who gets it = active users with the preference on (never the owner: the sidecar sends him his own copy),
+    // X Major Interaction: who gets it = active users with the preference on, the owner like anyone else,
     // whose chain is not turned off or floored above this coin, minus whoever muted the account, the coin, or the coin from this account
     // (and the coins the owner removed for everyone). Paid and trial users first, then the rest, the same queue and rate limit as every alert.
     public async Task SendXMajorAlertAsync(XMajorAlert alert)
@@ -616,7 +616,7 @@ public class TelegramService : ITelegramService
         try
         {
             var address = XMajorTelegram.NormalizeAddress(alert.Address);
-            var users = _activeUserCache.GetActiveUsers().Where(u => u.NotifyXMajor && u.SetupState != SetupStates.Held && u.Id != _settings.OwnerUserId).ToList();
+            var users = _activeUserCache.GetActiveUsers().Where(u => u.NotifyXMajor && u.SetupState != SetupStates.Held).ToList();
             if (users.Count == 0) return;
 
             if (ChainInfo.FromAlias(alert.Chain) is Chain chain)
