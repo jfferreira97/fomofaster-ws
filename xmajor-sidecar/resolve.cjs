@@ -2,6 +2,9 @@
 // Ways a post points at a project: its CA, the project's X account (reply/quote/RT/mention/link), its website.
 const fs = require('fs');
 const path = require('path');
+const https = require('https');
+const zlib = require('zlib');
+const X = require('./xguest.cjs');
 const DIR = path.join(__dirname, 'data');
 
 const SOL_CA = /\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g;
@@ -19,16 +22,39 @@ loadIndex();
 // DexScreener allows ~300 req/min per IP; a burst gets the whole IP blocked for minutes (Cloudflare 1015 / 429).
 // Back off on any 429 (1 min, doubling up to 15). Live search keeps to 150/min (half the limit) so token lookups never starve:
 // past that a search waits its turn (up to 90 s) instead of being dropped.
+// fetch() closes a connection after 4 quiet seconds and the next lookup pays for a new one: these stay open
+const dexAgent = new https.Agent({ keepAlive: true, maxSockets: 24, noDelay: true });
+function getOpen(url, ms, again = true) {
+  return new Promise((ok, no) => {
+    const q = https.get(url, { agent: dexAgent, signal: AbortSignal.timeout(ms), headers: { accept: 'application/json', 'accept-encoding': 'gzip', 'user-agent': 'node' } }, (r) => {
+      const l = []; r.on('data', d => l.push(d)); r.on('error', no);
+      r.on('end', () => { try { const b = Buffer.concat(l); ok({ status: r.statusCode, body: (r.headers['content-encoding'] === 'gzip' ? zlib.gunzipSync(b) : b).toString('utf8') }); } catch (e) { no(e); } });
+    });
+    // an open connection the other side had just closed: once more, on a new one
+    q.on('error', e => (again && q.reusedSocket && e.code === 'ECONNRESET' ? getOpen(url, ms, false).then(ok, no) : no(e)));
+  });
+}
 let blockedUntil = 0, backoff = 60e3; const searchTimes = [];
 async function dex(url, ms) {
   if (Date.now() < blockedUntil) throw new Error('dexscreener backoff');
-  const r = await fetch(url, { signal: AbortSignal.timeout(ms) });
+  const r = await getOpen(url, ms);
   if (r.status === 429 || r.status === 403) { blockedUntil = Date.now() + backoff; backoff = Math.min(backoff * 2, 15 * 60e3); throw new Error('dexscreener ' + r.status); }
   backoff = 60e3;
-  return r.json();
+  return JSON.parse(r.body);
 }
 const norm = (a) => (/^0x/i.test(a) ? a.toLowerCase() : a);
-async function dexTokens(chain, addrs) {
+// the lookup and the check right after it ask for the same coin: within 2 s that is one question
+const justAsked = new Map();
+function keepAsked(k, p) {
+  justAsked.set(k, { at: Date.now(), p });
+  p.catch(() => justAsked.delete(k)); setTimeout(() => { if (justAsked.get(k)?.p === p) justAsked.delete(k); }, 2000).unref();
+  return p;
+}
+function dexTokens(chain, addrs) {
+  const k = chain + '|' + addrs.join(','), c = justAsked.get(k); if (c && Date.now() - c.at < 2000) return c.p;
+  return keepAsked(k, askTokens(chain, addrs));
+}
+async function askTokens(chain, addrs) {
   const ps = await dex(`https://api.dexscreener.com/tokens/v1/${chain}/${addrs.join(',')}`, 10000);
   const best = {};
   for (const p of Array.isArray(ps) ? ps : []) {
@@ -39,13 +65,29 @@ async function dexTokens(chain, addrs) {
 }
 async function lookupCa(ca) {
   const chains = ca.startsWith('0x') ? ['base', 'bsc', 'ethereum'] : ['solana'];
-  const rs = await Promise.all(chains.map(c => dexTokens(c, [ca]).then(b => (b[norm(ca)] ? { chain: c, p: b[norm(ca)] } : null)).catch(() => null)));
-  return rs.find(Boolean) || null;
+  const rs = chains.map(c => dexTokens(c, [ca]).then(b => (b[norm(ca)] ? { chain: c, p: b[norm(ca)] } : null)).catch(() => null));
+  for (const r of rs) { const v = await r; if (v) return v; }   // asked at once, taken in this order: a later chain is not waited for
+  return null;
 }
 async function casIn(text) {
   const found = [...new Set([...(String(text).match(SOL_CA) || []), ...(String(text).match(EVM_CA) || []).map(norm)])];
   const rs = await Promise.all(found.map(ca => lookupCa(ca).then(r => (r ? { chain: r.chain, address: norm(ca), symbol: r.p.baseToken.symbol } : null))));
   return rs.filter(Boolean);
+}
+// The same for an account's bio, on any chain: a bio with a CA on another chain used to be found only through the account's posts or a search.
+async function casInBio(text) {
+  const evm = [...new Set((String(text).match(EVM_CA) || []).map(norm))];
+  const [sol, other] = await Promise.all([casIn(String(text).replace(EVM_CA, ' ')), Promise.all(evm.map(anyChain))]);
+  return [...sol, ...other.filter(Boolean)];
+}
+async function anyChain(ca) {
+  let ps = []; try { ps = (await dex('https://api.dexscreener.com/latest/dex/tokens/' + ca, 6000)).pairs || []; } catch { return null; }
+  const mine = ps.filter(p => p.baseToken?.address && norm(p.baseToken.address) === ca);
+  const rank = (p) => { const i = ['base', 'bsc', 'ethereum'].indexOf(p.chainId); return i < 0 ? 9 : i; };
+  const b = mine.sort((x, y) => rank(x) - rank(y) || (y.liquidity?.usd || 0) - (x.liquidity?.usd || 0))[0];
+  if (!b) return null;
+  keepAsked(b.chainId + '|' + ca, Promise.resolve({ [ca]: b }));   // the check that follows needs these same market numbers
+  return { chain: b.chainId, address: ca, symbol: b.baseToken.symbol };
 }
 const hostOf = (u) => { try { const h = new URL(/^https?:/i.test(u) ? u : 'https://' + u).hostname.toLowerCase().replace(/^www\./, ''); return GENERIC.test(h) ? null : h; } catch { return null; } };
 
@@ -92,10 +134,17 @@ function termsFor(label, extra = []) {
   for (const e of extra) { const x = String(e || '').replace(/[^\p{L}\p{N} ]/gu, ' ').trim(); if (x.length >= 3 && x.length <= 30) t.add(x.toLowerCase()); }
   return [...t].slice(0, 3);
 }
-async function liveSearch(key, terms, match, src) {
+// late: a promise of more search words (the account's display name), searched when it comes while the first ones already run
+async function liveSearch(key, terms, match, src, late = null) {
   const hit = liveCache.get(key); if (hit && Date.now() - hit.at < (hit.c.length ? 30 : 10) * 60e3) return hit.c;
+  if (searching.has(key)) return searching.get(key);
+  const p = searchNow(key, terms, match, src, late).finally(() => searching.delete(key)); searching.set(key, p); return p;
+}
+const searching = new Map();   // the same search asked twice at once is one
+async function searchNow(key, terms, match, src, late) {
   let failed = false;
-  const pairs = (await Promise.all(terms.map(q => dexSearch(q).catch(() => { failed = true; return []; })))).flat().filter(match);
+  const ask = (l) => Promise.all(l.map(q => dexSearch(q).catch(() => { failed = true; return []; })));
+  const pairs = (await Promise.all([ask(terms), late ? late.then(l => ask(l.filter(q => !terms.includes(q)))) : []])).flat(2).filter(match);
   const c = dominant(pairs.map(p => ({ chain: p.chainId, address: norm(p.baseToken.address), symbol: p.baseToken.symbol, liq: p.liquidity?.usd || 0, mc: p.marketCap || p.fdv || 0, created: p.pairCreatedAt })))
     .map(t => ({ ...t, src }));
   if (!failed || c.length) liveCache.set(key, { at: Date.now(), c });
@@ -108,13 +157,13 @@ async function liveSearch(key, terms, match, src) {
 const xStats = { pinOk: 0, pinFail: 0, pinLimited: 0, tlOk: 0, tlLimited: 0, relOk: 0, relFail: 0, relLimited: 0 }; // per 30 min, reset by run.cjs's health line
 const tlCache = new Map(); let tlBlockedUntil = 0, tlBackoff = 15 * 60e3;
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
-// First choice: X's own GraphQL as a guest (rettiwt user.timeline, same as the pinned read below): ~100 recent posts, no 429s seen.
+// First choice: X's own GraphQL as a guest (user.timeline, xguest.cjs, same as the pinned read below): ~100 recent posts, no 429s seen.
 // The embed timeline (syndication) is only the fallback: it rate-limits this IP almost at once.
 async function timeline(h, id) {
   const c = tlCache.get(h); if (c && Date.now() - c.at < 6 * 3600e3) return c.v;
-  if (id && rettiwt) {
+  if (id) {
     try {
-      const t = await rettiwt.user.timeline(id, 20);
+      const t = await X.timeline(id, 20);
       const v = (t?.list || []).map(x => ({ author: String(x.tweetBy?.userName || '').toLowerCase(), ms: Date.parse(x.createdAt) || 0,
         text: [x.fullText || '', ...(x._raw?.legacy?.entities?.urls || []).map(u => u.expanded_url || ''), ...(x.entities?.urls || []), x.quoted?.fullText || ''].join(' '), site: null }));
       xStats.tlOk++; tlCache.set(h, { at: Date.now(), v }); return v;
@@ -152,16 +201,28 @@ async function pairToken(addr) {
 }
 // The REAL pinned post: X's own GraphQL as a logged-out guest (rettiwt-api, github.com/Rishikant181/Rettiwt-API), no account
 // involved. user.details gives legacy.pinned_tweet_ids_str + the profile website; tweet.details the post's text and links.
-let rettiwt = null; const pinCache = new Map(), detCache = new Map(); let pinBlockedUntil = 0;
+const pinCache = new Map(), detCache = new Map(); let pinBlockedUntil = 0;
 // the account's X details (id, profile website, pinned post ids), shared by everything that needs them: one read per account per 6 h
 function userDetails(h) {
   const c = detCache.get(h); if (c && Date.now() - c.at < 6 * 3600e3) return c.p;
   const p = (async () => {
     if (Date.now() < pinBlockedUntil) return null;
-    try { if (!rettiwt) { const { Rettiwt } = require('rettiwt-api'); rettiwt = new Rettiwt({ timeout: 10000 }); } return (await rettiwt.user.details(h)) || null; }
+    try { return (await X.details(h)) || null; }
     catch (e) { const lim = /429|rate/i.test(String(e?.message || e?.status || e)); if (lim) { xStats.pinLimited++; pinBlockedUntil = Date.now() + 15 * 60e3; } else xStats.pinFail++; detCache.delete(h); return null; }
   })();
   detCache.set(h, { at: Date.now(), p }); return p;
+}
+// the account's bio with its real links in place of t.co
+function bioOfUser(u) {
+  const leg = u?._raw?.legacy || {}; let s = u?.description || leg.description || '';
+  for (const x of leg.entities?.description?.urls || []) if (x.url && (x.expanded_url || x.display_url)) s = s.split(x.url).join(x.expanded_url || x.display_url);
+  return s;
+}
+// the same facts the tracker's profile lookup gives, from X itself; null when X does not answer
+async function xUser(h) {
+  const u = await userDetails(String(h).toLowerCase()), leg = u?._raw?.legacy || {};
+  if (!u || !(u.userName || leg.screen_name)) return null;
+  return { userName: u.userName || leg.screen_name, name: u.fullName || leg.name || '', followers: u.followersCount ?? leg.followers_count ?? null, description: bioOfUser(u), bioDescription: bioOfUser(u) };
 }
 const siteOfUser = (u) => u?._raw?.legacy?.entities?.url?.urls?.[0]?.expanded_url || null;
 async function pinnedOf(h) {
@@ -169,7 +230,7 @@ async function pinnedOf(h) {
   const u = await userDetails(h); if (!u) return null;
   const v = { id: u.id || null, site: siteOfUser(u), texts: [] };
   // both pinned posts at once
-  const ts = await Promise.all((u.pinnedTweets || []).slice(0, 2).map(id => rettiwt.tweet.details(id).catch(() => null)));
+  const ts = await Promise.all((u.pinnedTweets || []).slice(0, 2).map(id => X.tweet(id).catch(() => null)));
   for (const t of ts) {
     if (!t) continue;
     const urls = (t._raw?.legacy?.entities?.urls || []).map(x => x.expanded_url || '');
@@ -210,12 +271,13 @@ async function liveSlot(fn) {
 }
 const LEARNED_F = path.join(DIR, 'learned-handles.json');
 const learned = (() => { try { return JSON.parse(fs.readFileSync(LEARNED_F, 'utf8')); } catch { return {}; } })();
-async function byHandle(h, live = true) {
+// given: the account's profile when the feed sent it along (a follow does)
+async function byHandle(h, live = true, given = null) {
   h = String(h).toLowerCase();
   const hit = dominant(handles[h] || []).map(t => ({ ...t, src: 'token-x' }));
   if (hit.length || !live || (handles[h] || []).length) return hit;
   const kept = learned[h]; if (kept && Date.now() - kept.at < 3 * 86400e3) return kept.c;
-  const c = await liveSlot(() => byHandleLive(h));
+  const c = await liveSlot(() => byHandleLive(h, given));
   if (c.length) {
     learned[h] = { at: Date.now(), c };
     for (const [k, v] of Object.entries(learned)) if (Date.now() - v.at > 3 * 86400e3) delete learned[k];
@@ -231,16 +293,24 @@ function ownsFor(h) {
   return (p) => xOf(p).includes(h)
     || (flat(h).length >= 5 && (sitesOf(p).some(s => flat(regDom(s).split('.')[0]) === flat(h)) || igOf(p).some(i => flat(i) === flat(h) || flat(i) === 'the' + flat(h))));
 }
-async function byHandleLive(h) {
+async function byHandleLive(h, given = null) {
   // Every source starts at once (bio, pinned + recent posts, the profile website, the name search); the answer is still taken in
   // order of strength. One after the other they took ~2 s for a new account found by its profile website.
   const owns = ownsFor(h);
+  // the bio comes from X itself and from the tracker: X's answer settles it, the tracker's is used when it has a CA first or X gives none
   const profP = profileFn ? Promise.resolve().then(() => profileFn(h)).catch(() => null) : Promise.resolve(null);
-  const bioP = profP.then(prof => (prof ? casIn([prof.description, prof.bioDescription].join(' ')) : [])).catch(() => []);
+  const ownP = xUser(h).catch(() => null);
+  const cas = async (u) => (u ? casInBio([u.description, u.bioDescription].join(' ')) : []);
+  const bioP = new Promise((ok) => {
+    const fromX = ownP.then(u => (u ? cas(u) : null)).catch(() => null), fromTracker = profP.then(cas).catch(() => []);
+    fromX.then(l => (l ? ok(l) : fromTracker.then(ok)));
+    for (const p of [fromTracker, cas(given).catch(() => [])]) p.then(l => { if (l.length) ok(l); });
+  });
+  const anyProf = ownP.then(u => u || profP);
   const tlP = timelineCas(h);
+  if (given?.site) byDomainLive(given.site, true).catch(() => {});   // its search is then already running when X confirms the site
   const siteP = userDetails(h).then(u => { const s = siteOfUser(u); return s ? byDomainLive(s, true).then(l => ({ s, l })) : null; }).catch(() => null);
-  const nameP = profP.then(prof => liveSearch('h:' + h, termsFor(h, [prof?.name || null]), owns, 'search-x')).catch(() => []);
-  const prof = await profP;
+  const nameP = liveSearch('h:' + h, termsFor(h), owns, 'search-x', anyProf.then(p => termsFor(h, [p?.name || null]))).catch(() => []);
   // a CA in the account's own bio is the strongest live link
   const bioCa = (await bioP).map(t => ({ ...t, src: 'bio-ca' }));
   if (bioCa.length) return bioCa.slice(0, 2);
@@ -259,7 +329,7 @@ async function byHandleLive(h) {
   // then the name search (it ran alongside), then the $TICKERs the account posts (the coin's metadata must still name the account)
   const byName = await nameP;
   if (byName.length) return byName;
-  const base = termsFor(h, [prof?.name || null]);
+  const base = termsFor(h, [(await anyProf)?.name || null]);
   const tags = tl.tags.slice(0, 2).filter(t => !base.includes(t));
   return tags.length ? liveSearch('ht:' + h, tags, owns, 'search-x') : [];
 }
@@ -333,4 +403,4 @@ async function follows(a, b) {
   return null;
 }
 
-module.exports = { follows, xStats, resolvePost, byHandle, timelineCas, pinnedOf, casIn, byDomain, byDomainLive, setProfileFn, dominant, dexTokens, norm, loadIndex };
+module.exports = { xUser, casInBio, guest: X, follows, xStats, resolvePost, byHandle, timelineCas, pinnedOf, casIn, byDomain, byDomainLive, setProfileFn, dominant, dexTokens, norm, loadIndex };

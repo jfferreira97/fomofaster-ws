@@ -92,7 +92,7 @@ function post(t) {
 function follow(f) {
   const g = f.following || {}, u = f.user || {};
   return { platform: 'twitter', id: 'j7-' + (f.id || handle(u) + '>' + handle(g)), kind: 'following_update', handle: handle(u), followers: u.metrics?.followers ?? null,
-    payload: { following: { handle: handle(g), metrics: g.metrics, profile: { description: { text: text(g.profile?.description) }, url: { url: link(g.profile?.url) } } }, user: { profile: { description: { text: text(u.profile?.description) } } } } };
+    payload: { following: { handle: handle(g), metrics: g.metrics, profile: { name: g.profile?.name || null, description: { text: text(g.profile?.description) }, url: { url: link(g.profile?.url) } } }, user: { profile: { description: { text: text(u.profile?.description) } } } } };
 }
 
 // ---------- the feed ----------

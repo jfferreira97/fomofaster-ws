@@ -62,11 +62,19 @@ async function xProfile(h, bg = false) {
   profPending.set(h, pr);
   return pr;
 }
+// the followed account's profile comes with the follow itself: kept for the minute it is needed
+const given = new Map();
+function keepGiven(h, prof) { given.set(h, prof); setTimeout(() => { if (given.get(h) === prof) given.delete(h); }, 60e3).unref(); }
+async function trackerProfile(h) {
+  try { return await axPage.evaluate(async (h) => { const r = await fetch('https://api.axiom.trade/wo/twitter-user-info-v2?twitterHandle=' + encodeURIComponent(h) + '&v=2', { credentials: 'include', signal: AbortSignal.timeout(6000) }); return r.ok ? r.json() : null; }, h); } catch { return null; }
+}
+// asked of X itself and of the tracker at once: the first good answer is used
 async function xProfileFetch(h, bg) {
-  let u = null;
-  try {
-    u = await axPage.evaluate(async (h) => { const r = await fetch('https://api.axiom.trade/wo/twitter-user-info-v2?twitterHandle=' + encodeURIComponent(h) + '&v=2', { credentials: 'include', signal: AbortSignal.timeout(6000) }); return r.ok ? r.json() : null; }, h);
-  } catch {}
+  const g = !bg && given.get(h); if (g && g.followers != null) { profCache.set(h, { at: Date.now(), u: g }); return g; }
+  let u = bg ? await trackerProfile(h) : await new Promise((ok) => {
+    const l = [R.xUser(h).catch(() => null), trackerProfile(h)]; let left = l.length;
+    for (const p of l) p.then(v => { left--; if (v && v.userName) ok(v); else if (!left) ok(null); });
+  });
   if (!u || !u.userName) { try { const f = (await (await fetch('https://api.fxtwitter.com/' + h, { headers: { 'user-agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(5000) })).json()).user; if (f) u = { userName: f.screen_name, followers: f.followers, description: [f.description, f.website?.url].join(' ') }; } catch {} }
   if (u && u.userName) { profCache.set(h, { at: Date.now(), u }); if (!bg) health.profOk++; return u; }
   if (!bg) { health.profFail++; log('profile lookup failed @' + h); }
@@ -490,11 +498,11 @@ async function emit(src, cands) {
     let free; emitting.set(key, new Promise(r => { free = r; }));
     try {
     let p = null;
-    const td0 = Date.now();
+    const td0 = Date.now(), removedP = removedForEveryone(c.address);
     try { p = (await R.dexTokens(c.chain, [c.address]))[R.norm(c.address)]; health.dexOk++; } catch { health.dexFail++; }
     const dexMs = Date.now() - td0;
     if (!p) { log('no market data', c.how, '@' + src.handle, c.target || '', '$' + (c.symbol || c.address), dexMs + 'ms'); continue; }
-    if (await removedForEveryone(c.address)) { log('skip removed-for-everyone', c.how, '@' + src.handle, '$' + p.baseToken.symbol); continue; }
+    if (await removedP) { log('skip removed-for-everyone', c.how, '@' + src.handle, '$' + p.baseToken.symbol); continue; }
     const s = snap(p);
     if (!gate(c.how, s)) { log('skip', c.how, '@' + src.handle, c.symbol, 'liq', s.liq, 'age', s.ageMin); continue; }
     const to0 = Date.now();
@@ -636,6 +644,9 @@ async function onEvent(e, via, known = true) {
     o.via = via; if (known) append('events.jsonl', o);
     if (e.kind === 'following_update' && target) {
       const tr0 = Date.now();
+      // the event itself carries the followed account's profile
+      const fp = p.following.profile || {}, prof = fp.name && fp.description?.text != null && o.targetFollowers != null ? { userName: target, name: fp.name, followers: o.targetFollowers, description: fp.description.text, bioDescription: fp.description.text, site: o.targetUrl } : null;
+      if (prof) keepGiven(target.toLowerCase(), prof);
       if (relevant(who)) { xProfile(who).catch(() => {}); xProfile(target).catch(() => {}); }   // read alongside the lookup (see above)
       const alerted = new Set(); let any = false;
       // each source alerts when it answers, without waiting for the slowest one
@@ -644,8 +655,8 @@ async function onEvent(e, via, known = true) {
         await emit({ handle: who, arrivedMs: arrived, resolveMs: Date.now() - tr0, alerted, via, k: key, suggest: !known }, l.map(x => ({ ...x, ...src(x), how: 'follow', target: '@' + target.toLowerCase(), profileUrl: o.targetUrl, profileBio: o.targetBio, profileFollowers: o.targetFollowers })));
       };
       const jobs = [
-        R.byHandle(target, relevant(who)).then(found(() => ({}))),
-        R.casIn(o.targetBio || '').then(found(() => ({ src: 'bio-ca' }))),
+        R.byHandle(target, relevant(who), prof).then(found(() => ({}))),
+        (relevant(who) ? R.casInBio : R.casIn)(o.targetBio || '').then(found(() => ({ src: 'bio-ca' }))),
         R.casIn(o.targetUrl || '').then(found(() => ({ src: 'profile-link-ca' }))),
         o.targetUrl ? R.byDomainLive(o.targetUrl, relevant(who)).then(found(x => ({ src: x.src === 'search-site' ? 'search-site' : 'profile-site', site: o.targetUrl }))) : null,
       ];
@@ -802,6 +813,7 @@ async function tellIfCrashing() {
       if (n < 15) setTimeout(() => connect(port, n + 1), 120e3); else { log('axiom', port, 'never came up, exiting for a fresh start'); process.exit(1); }
     }
   };
+  await Promise.race([R.guest.start(), new Promise(r => setTimeout(r, 5000))]);
   // before the Chromes: it also covers for them while they start
   J7.start({ log, onEvent: (e, known) => onEvent(e, 'j7', known) }).catch(e => log('j7', e.message));
   for (const port of ACCOUNTS) await connect(port);

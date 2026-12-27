@@ -1,11 +1,7 @@
 // A copy of the post (or profile) behind an alert, taken when the alert goes out, so the feed can draw it the way X does
 // without asking X again: author, text, pictures, the quoted post, counters. X's own GraphQL as a logged-out guest
 // (rettiwt-api), no account involved. Returns null when X does not answer; the alert goes out anyway.
-let rettiwt = null;
-const client = () => {
-  if (!rettiwt) { const { Rettiwt } = require('rettiwt-api'); rettiwt = new Rettiwt({ timeout: 10000 }); }
-  return rettiwt;
-};
+const guest = require('./xguest.cjs');
 const big = (u) => (u ? String(u).replace(/_normal(\.\w+)$/, '_200x200$1') : null);
 const ms = (s) => { const t = Date.parse(s || ''); return Number.isFinite(t) ? t : null; };
 
@@ -40,7 +36,7 @@ function post(t) {
 // The post an alert is about. A repost is drawn as the original post, with who reposted it.
 async function tweetCard(id) {
   try {
-    const t = await client().tweet.details(String(id));
+    const t = await guest.tweet(id);
     if (!t) return null;
     if (t.retweetedTweet) return { ...post(t.retweetedTweet), repostedBy: author(t.tweetBy) };
     return post(t);
@@ -50,7 +46,7 @@ async function tweetCard(id) {
 // The account an alert is about when there is no post (a follow): its X profile.
 async function profileCard(handle) {
   try {
-    const u = await client().user.details(String(handle).replace(/^@/, ''));
+    const u = await guest.details(String(handle).replace(/^@/, ''));
     if (!u) return null;
     const leg = u._raw?.legacy || {};
     let bio = u.description || leg.description || '';
