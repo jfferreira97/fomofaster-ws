@@ -8,7 +8,8 @@ public static class ChainInfo
     // Same rule for AxiomChain: null until confirmed, because a wrong value ships a dead
     // link to a paying user while a wrong null only omits one. Axiom opens Solana tokens at /t/<mint> and every other chain at
     // /token/<address>?chain=<key> (the owner's own ETH and BNB links, 2026-10-27); the keys come from Axiom's chain selector.
-    private sealed record Info(int NetworkId, string DexScreenerSlug, string[] Aliases, string? PadreSlug = null, string? AxiomChain = null);
+    // DexScreenerSlug is null for a chain DexScreener does not cover: its alerts link the coin's pump.fun page instead (PumpUrl).
+    private sealed record Info(int NetworkId, string? DexScreenerSlug, string[] Aliases, string? PadreSlug = null, string? AxiomChain = null);
 
     private static readonly Dictionary<Chain, Info> Map = new()
     {
@@ -31,14 +32,17 @@ public static class ChainInfo
         // token API for that mint, so both are measured, not guessed. Padre and Axiom support is unconfirmed: links stay off.
         [Chain.MEGAETH]   = new(4326,       "megaeth",   ["megaeth", "mega"]),
         // HyperEVM (chainId 999) and Ink (57073): both seen on pump.fun's stream with EVM mints, and DexScreener's token API returned the
-        // slugs "hyperevm" and "ink" for those mints. Padre / Axiom support unconfirmed: links stay off. X Layer (196) also showed up once,
-        // but its token had no DexScreener pair to read a slug from, so it is not added until there is something to confirm it with.
+        // slugs "hyperevm" and "ink" for those mints. Padre / Axiom support unconfirmed: links stay off.
         [Chain.HYPEREVM]  = new(999,        "hyperevm",  ["hyperevm", "hyper"], AxiomChain: "hype"),
         [Chain.INK]       = new(57073,      "ink",       ["ink"],          AxiomChain: "ink"),
         // Elysium: both feeds started sending it on 2026-11-09 (pump.fun chainId 99901 from 13:02 UTC, fomo networkId 99901 from 12:50 UTC), EVM addresses.
         // The slug "elysium" is what DexScreener's token API returned for a 99901 token (VOID, 2026-11-09). Padre and Axiom support is
         // unconfirmed: links stay off until someone checks the key in Axiom's chain selector.
         [Chain.ELYSIUM]   = new(99901,      "elysium",   ["elysium"]),
+        // X Layer (OKX's chain): chainId 196 on pump.fun's stream, busy since 2026-12-26. DexScreener lists no pair on it, not even for the
+        // chain's own wrapped OKB, and Axiom's chain list does not have it, so the coin's pump.fun page is the link. Its age and its chart
+        // come from pump.fun's candles, which do serve it.
+        [Chain.XLAYER]    = new(196,        null,        ["xlayer", "x-layer"]),
     };
 
     private static readonly Dictionary<int, Chain> ByNetworkId =
@@ -54,12 +58,16 @@ public static class ChainInfo
     public static Chain? FromAlias(string alias) =>
         ByAlias.TryGetValue(alias.Trim(), out var chain) ? chain : null;
 
-    public static string DexScreenerSlug(Chain chain) => Map[chain].DexScreenerSlug;
+    public static string? DexScreenerSlug(Chain chain) => Map[chain].DexScreenerSlug;
 
     public static int NetworkIdOf(Chain chain) => Map[chain].NetworkId;
 
-    public static string DexScreenerUrl(Chain chain, string contractAddress) =>
-        $"https://dexscreener.com/{Map[chain].DexScreenerSlug}/{contractAddress}";
+    public static string? DexScreenerUrl(Chain chain, string contractAddress) =>
+        Map[chain].DexScreenerSlug is { } slug ? $"https://dexscreener.com/{slug}/{contractAddress}" : null;
+
+    // pump.fun's own page of the coin, the same route on every chain. Only for the chains DexScreener does not cover.
+    public static string? PumpUrl(Chain chain, string contractAddress) =>
+        Map[chain].DexScreenerSlug is null ? $"https://pump.fun/coin/{contractAddress}" : null;
 
     public static string? AxiomUrl(Chain chain, string contractAddress) =>
         Map[chain].AxiomChain switch

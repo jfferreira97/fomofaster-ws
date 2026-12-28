@@ -1295,6 +1295,7 @@
         const CHAIN_TO_DEXSCREENER = Object.fromEntries(Object.entries(DEXSCREENER_SLUG).map(([chain, slug]) => [chain, (ca) => `https://dexscreener.com/${slug}/${ca}`]));
 
         function getDexScreenerUrl(chain, contractAddress) {
+            if (chain === 'XLAYER') return `https://pump.fun/coin/${contractAddress}`;   // DexScreener does not cover it
             const urlBuilder = CHAIN_TO_DEXSCREENER[chain] || CHAIN_TO_DEXSCREENER['SOL'];
             return urlBuilder(contractAddress);
         }

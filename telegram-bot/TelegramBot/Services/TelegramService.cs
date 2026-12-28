@@ -814,7 +814,11 @@ public class TelegramService : ITelegramService
         var padreUrl = ChainInfo.PadreUrl(chain, contractAddress);
         if (padreUrl != null) parts.Add($"[Terminal]({padreUrl})");
 
-        parts.Add($"[Dexscreener]({ChainInfo.DexScreenerUrl(chain, contractAddress)})");
+        var dexUrl = ChainInfo.DexScreenerUrl(chain, contractAddress);
+        if (dexUrl != null) parts.Add($"[Dexscreener]({dexUrl})");
+
+        var pumpUrl = ChainInfo.PumpUrl(chain, contractAddress);
+        if (pumpUrl != null) parts.Add($"[Pump.fun]({pumpUrl})");
 
         return string.Join(" | ", parts);
     }

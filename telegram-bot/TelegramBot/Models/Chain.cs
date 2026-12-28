@@ -12,5 +12,6 @@ public enum Chain
     MEGAETH,
     HYPEREVM,
     INK,
-    ELYSIUM
+    ELYSIUM,
+    XLAYER
 }

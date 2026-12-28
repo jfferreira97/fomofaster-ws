@@ -112,7 +112,7 @@ public class XMajorController : ControllerBase
         if (string.IsNullOrEmpty(ca) || string.IsNullOrEmpty(chainName) || ChainInfo.FromAlias(chainName) is not { } chain) return null;
         return new
         {
-            axiom = ChainInfo.AxiomUrl(chain, ca), padre = ChainInfo.PadreUrl(chain, ca), dex = ChainInfo.DexScreenerUrl(chain, ca),
+            axiom = ChainInfo.AxiomUrl(chain, ca), padre = ChainInfo.PadreUrl(chain, ca), dex = ChainInfo.DexScreenerUrl(chain, ca), pump = ChainInfo.PumpUrl(chain, ca),
             gmgn = chain == Chain.SOL ? $"https://gmgn.ai/sol/token/{ca}" : null,
             photon = chain == Chain.SOL ? $"https://photon-sol.tinyastro.io/en/lp/{ca}" : null,
         };

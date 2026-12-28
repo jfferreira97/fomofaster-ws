@@ -12,7 +12,7 @@ namespace TelegramBot.Services;
 public class CandleClient
 {
     public const string HttpClientName = "candles";
-    private static readonly HashSet<int> Served = new() { 1399811149, 4663, 56, 8453, 1, 5042 };
+    private static readonly HashSet<int> Served = new() { 1399811149, 4663, 56, 8453, 1, 5042, 196 };
 
     private readonly IHttpClientFactory _httpFactory;
     private readonly ILogger<CandleClient> _logger;

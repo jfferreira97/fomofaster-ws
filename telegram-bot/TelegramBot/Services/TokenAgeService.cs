@@ -13,6 +13,8 @@ namespace TelegramBot.Services;
 //   - A token's age never changes, so once known it is kept for good: in memory and in the TokenAges table (raw SQL, like WebEvents).
 //   - A token DexScreener has no pair for yet is "unknown": the caller treats it as brand new. That answer is only remembered for 20 s,
 //     because the pair appears moments later and the real age is then available.
+//   - On a chain DexScreener does not cover, the creation time is the one pump.fun gives with the coin's candles, or else
+//     the coin's first candle (pump.fun leaves the time out for more than half of the coins).
 //   - A lookup that does not answer in time returns null (the caller lets the alert through) and keeps going in the background, so the
 //     next trade of the same token already finds the answer in memory.
 public sealed record TokenAge(DateTime? CreatedAt);
@@ -24,6 +26,7 @@ public class TokenAgeService
     private static readonly TimeSpan UnknownTtl = TimeSpan.FromSeconds(20);
 
     private readonly IServiceProvider _services;
+    private readonly CandleClient _candles;
     private readonly ILogger<TokenAgeService> _logger;
     private readonly ConcurrentDictionary<string, Entry> _cache = new();
     private readonly ConcurrentDictionary<string, Task<Entry?>> _inFlight = new();
@@ -34,9 +37,10 @@ public class TokenAgeService
     // for the dashboard check
     public long Hits, Misses, Looked, Unknown, TimedOut, Failed;
 
-    public TokenAgeService(IServiceProvider services, ILogger<TokenAgeService> logger)
+    public TokenAgeService(IServiceProvider services, CandleClient candles, ILogger<TokenAgeService> logger)
     {
         _services = services;
+        _candles = candles;
         _logger = logger;
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0");
     }
@@ -103,6 +107,7 @@ public class TokenAgeService
     {
         try
         {
+            if (ChainInfo.DexScreenerSlug(chain) is not { } slug) return await LookupOnPumpAsync(chain, address, key);
             if (DateTime.UtcNow.Ticks < Interlocked.Read(ref _pausedUntilTicks)) { Interlocked.Increment(ref Failed); return null; }
             await _gate.WaitAsync();
             try
@@ -119,7 +124,6 @@ public class TokenAgeService
                 if (!resp.IsSuccessStatusCode) { Interlocked.Increment(ref Failed); return null; }
 
                 using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
-                var slug = ChainInfo.DexScreenerSlug(chain);
                 long? earliest = null;
                 if (doc.RootElement.TryGetProperty("pairs", out var pairs) && pairs.ValueKind == JsonValueKind.Array)
                 {
@@ -146,6 +150,31 @@ public class TokenAgeService
             return null;
         }
         finally { _inFlight.TryRemove(key, out _); }
+    }
+
+    // No answer, or an answer with neither a creation time nor a candle, is a failure and not "brand new": the age is left out and nobody is
+    // filtered.
+    private async Task<Entry?> LookupOnPumpAsync(Chain chain, string address, string key)
+    {
+        Interlocked.Increment(ref Looked);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        Task<CandleClient.ChartFetch?> Fetch(string res, int pages) => _candles.FetchChartAsync(ChainInfo.NetworkIdOf(chain), address, 0, now, res, pages, cts.Token);
+
+        var got = await Fetch("1h", 1);
+        var ms = got?.CreatedMs ?? 0;
+        if (ms <= 0 && got is { Bars.Count: > 0 })
+        {
+            // older than one page of hours: go back in 4-hour bars; only hours old: the exact minute, for the minimum-age filters
+            if (got.HasOlder) got = await Fetch("4h", 4) is { Bars.Count: > 0 } far ? far : got;
+            else if (now - got.Bars[0].T * 1000 < 5 * 3_600_000) got = await Fetch("1m", 1) is { Bars.Count: > 0 } near ? near : got;
+            ms = got.Bars[0].T * 1000;
+        }
+        if (ms <= 0) { Interlocked.Increment(ref Failed); return null; }
+        var entry = new Entry(DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime, DateTime.UtcNow);
+        _cache[key] = entry;
+        _ = SaveAsync(key, chain, address, entry);
+        return entry;
     }
 
     private async Task SaveAsync(string key, Chain chain, string address, Entry e)

@@ -757,7 +757,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
   const ownPage = (a) => !a.ca ? null
     : st.term === 'fomo' ? (FOMO_CHAIN[a.chain] ? 'https://fomo.family/tokens/' + FOMO_CHAIN[a.chain] + '/' + encodeURIComponent(a.ca) : null)
     : st.term === 'pump' ? 'https://pump.fun/coin/' + encodeURIComponent(a.ca) : null;
-  const openUrl = (a) => { if (a.pp) return a.pp.url || null; const l = a.links; return l ? (ownPage(a) || l[st.term] || l.dex || l.axiom || l.padre || null) : null; };
+  const openUrl = (a) => { if (a.pp) return a.pp.url || null; const l = a.links; return l ? (ownPage(a) || l[st.term] || l.dex || l.axiom || l.padre || l.pump || null) : null; };
 
   // pieces shared by the phone and the desktop layout (each call makes a fresh element)
   const coinEl = (a) => {
@@ -1658,7 +1658,7 @@ body.xm #filters>:not(#xmMutes),body:not(.xm) #xmMutes{display:none}
     if (a.type === 'QUOTE') return `Quote: ${who} quoted ${tg ? tg + '’s post' : 'a post'} about ${sym}`;
     return `Post: ${who} posted about ${sym}`;
   }
-  const xmOpen = (a) => { const l = a.links || {}; if (st.term === 'pump' && /^sol/i.test(a.chain || '')) return 'https://pump.fun/coin/' + encodeURIComponent(a.address); return l[st.term] || l.dex || l.axiom || l.padre || null; };
+  const xmOpen = (a) => { const l = a.links || {}; if (st.term === 'pump' && /^sol/i.test(a.chain || '')) return 'https://pump.fun/coin/' + encodeURIComponent(a.address); return l[st.term] || l.dex || l.axiom || l.padre || l.pump || null; };
   async function xmPost(path, body) {
     try { const r = await fetch('/api/manage/xmajor/' + path, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(typeof body === 'string' ? { handle: body } : body) }); return r.ok ? await r.json() : null; } catch { return null; }
   }

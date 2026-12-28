@@ -513,7 +513,7 @@ public class FeedService
     {
         if (chain is not { } c || string.IsNullOrEmpty(ca) || !Regex.IsMatch(ca, @"^[A-Za-z0-9]{20,64}$")) return null;
         return pump ? $"https://images.pump.fun/coin-image/{ca}"
-                    : $"https://dd.dexscreener.com/ds-data/tokens/{ChainInfo.DexScreenerSlug(c)}/{ca}.png";
+                    : ChainInfo.DexScreenerSlug(c) is { } slug ? $"https://dd.dexscreener.com/ds-data/tokens/{slug}/{ca}.png" : null;
     }
 
     private Entry Build(long id, Notification n, IReadOnlySet<long> recipients, double? usd, string? tokenImage = null, string? traderImage = null, PerpFacts? perp = null)
@@ -537,6 +537,7 @@ public class FeedService
                 axiom = ChainInfo.AxiomUrl(chain.Value, ca),
                 padre = ChainInfo.PadreUrl(chain.Value, ca),
                 dex = ChainInfo.DexScreenerUrl(chain.Value, ca),
+                pump = ChainInfo.PumpUrl(chain.Value, ca),   // only when there is no DexScreener page
                 gmgn = chain.Value == Chain.SOL ? $"https://gmgn.ai/sol/token/{ca}" : null,
                 photon = chain.Value == Chain.SOL ? $"https://photon-sol.tinyastro.io/en/lp/{ca}" : null,
             };
