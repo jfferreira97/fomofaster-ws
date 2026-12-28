@@ -1118,6 +1118,12 @@ namespace TelegramBot.Migrations
                     b.Property<DateTime?>("RNExpiresAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("SetupDraft")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("SetupDueAt")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("SetupState")
                         .HasColumnType("INTEGER");
 

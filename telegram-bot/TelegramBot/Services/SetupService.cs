@@ -13,7 +13,10 @@ namespace TelegramBot.Services;
 // Interactions, in Telegram (a menu under the welcome) or on the site (/manage shows the same choice until it is saved).
 // Buys, sells, calls and theses all stay on; the choice is only whose. Saving REPLACES every follow the user had.
 //   Users.SetupState: 0 = done; 1 = not done yet, alerts keep coming (users who were there before this existed);
-//   2 = not done yet and nothing is sent (a brand-new user, or one coming back after blocking the bot).
+//   2 = not done yet and nothing is sent (a brand-new user).
+// Someone who never saves is not left without alerts (owner 2026-12-28): after StartsAfter their alerts start with whatever is on in
+// the menu (SetupAutoStartService). A new user's free trial starts with their alerts, saved or not, never before. Someone who blocked
+// the bot and comes back gets the settings they had, with no menu.
 public static class SetupStates
 {
     public const int Done = 0, Pending = 1, Held = 2;
@@ -104,6 +107,9 @@ public class SetupRatesService : BackgroundService
 
 public class SetupService
 {
+    public static readonly TimeSpan StartsAfter = TimeSpan.FromMinutes(10);
+    private static readonly SemaphoreSlim ApplyLock = new(1, 1);   // a Save and the automatic start never both run for the same user
+
     public static readonly string[] Groups = { TraderCategories.Holder, TraderCategories.Runner, TraderCategories.Flipper, TraderCategories.Hourly, TraderCategories.Scalper };
     public static readonly string[] Extras = { "trending", "locks", "xmajor" };
     // what comes switched on: multi-day holders, day holds and the three extras (owner 2026-12-16)
@@ -123,10 +129,11 @@ public class SetupService
     private readonly ITraderService _traders;
     private readonly ActiveUserCache _activeUsers;
     private readonly SetupRatesService _rates;
+    private readonly AppConfigService _config;
     private readonly ILogger<SetupService> _logger;
 
-    public SetupService(AppDbContext db, ITraderService traders, ActiveUserCache activeUsers, SetupRatesService rates, ILogger<SetupService> logger)
-    { _db = db; _traders = traders; _activeUsers = activeUsers; _rates = rates; _logger = logger; }
+    public SetupService(AppDbContext db, ITraderService traders, ActiveUserCache activeUsers, SetupRatesService rates, AppConfigService config, ILogger<SetupService> logger)
+    { _db = db; _traders = traders; _activeUsers = activeUsers; _rates = rates; _config = config; _logger = logger; }
 
     public static string Label(string id) => ExtraLabels.TryGetValue(id, out var l) ? l : TraderCategories.All.First(c => c.Id == id).Label;
     public static string Pretty(string id) => ExtraButton.TryGetValue(id, out var b) ? b : Label(id);
@@ -153,10 +160,11 @@ public class SetupService
     }
     private static string Num(double v) => v < 10 ? v.ToString("0.#", CultureInfo.InvariantCulture) : Math.Round(v).ToString(CultureInfo.InvariantCulture);
 
-    // What the choice shows ticked: a finished setup shows what the user has; an unfinished one starts from the defaults.
+    // What the choice shows ticked: a finished setup shows what the user has; an unfinished one starts from the defaults, or
+    // from what they had already switched on and off.
     public async Task<HashSet<string>> CurrentAsync(User u)
     {
-        if (u.SetupState != SetupStates.Done) return new HashSet<string>(Defaults);
+        if (u.SetupState != SetupStates.Done) return FromDraft(u.SetupDraft) ?? new HashSet<string>(Defaults);
         var on = (await _db.UserCategoryFollows.AsNoTracking().Where(f => f.UserId == u.Id).Select(f => f.Category).ToListAsync())
             .Where(Groups.Contains).ToHashSet();
         if (u.NotifyTrending) on.Add("trending");
@@ -165,11 +173,45 @@ public class SetupService
         return on;
     }
 
+    private static HashSet<string>? FromDraft(string? draft) =>
+        draft?.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(x => Groups.Contains(x) || Extras.Contains(x)).ToHashSet();
+
+    // Remembers what is switched on in a menu nobody saved yet, and gives them the full wait again from this tap.
+    public Task SaveDraftAsync(long chatId, IReadOnlySet<string> on)
+    {
+        var draft = string.Join(",", on);
+        var due = DateTime.UtcNow + StartsAfter;
+        return _db.Users.Where(u => u.ChatId == chatId && u.SetupState == SetupStates.Held)
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.SetupDraft, draft).SetProperty(u => u.SetupDueAt, due));
+    }
+
+    // The automatic start: what is on in the menu becomes their choice. Null when they saved in the meantime, or switched everything off.
+    public async Task<HashSet<string>?> AutoStartAsync(int userId)
+    {
+        var user = await _db.Users.AsNoTracking().FirstAsync(u => u.Id == userId);
+        var on = await CurrentAsync(user);
+        if (on.Count == 0)
+        {
+            await _db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(s => s.SetProperty(u => u.SetupDueAt, (DateTime?)null));
+            return null;
+        }
+        return await ApplyAsync(userId, on, onlyIfHeld: true) ? on : null;
+    }
+
     // Saves a choice: the user's follows become exactly the picked groups (every trader in them, now and later), every
     // alert type from them on, the three extras as picked, auto-follow of new traders off, setup done.
-    public async Task ApplyAsync(int userId, IReadOnlySet<string> on)
+    public async Task<bool> ApplyAsync(int userId, IReadOnlySet<string> on, bool onlyIfHeld = false)
+    {
+        await ApplyLock.WaitAsync();
+        try { return await ApplyCoreAsync(userId, on, onlyIfHeld); }
+        finally { ApplyLock.Release(); }
+    }
+
+    private async Task<bool> ApplyCoreAsync(int userId, IReadOnlySet<string> on, bool onlyIfHeld)
     {
         var user = await _db.Users.FirstAsync(u => u.Id == userId);
+        await _db.Entry(user).ReloadAsync();   // the caller may have loaded it before waiting for the lock
+        if (onlyIfHeld && user.SetupState != SetupStates.Held) return false;
         await _db.UserTraders.Where(ut => ut.UserId == userId).ExecuteDeleteAsync();
         await _db.UserCategoryFollows.Where(f => f.UserId == userId).ExecuteDeleteAsync();
         var now = DateTime.UtcNow;
@@ -180,12 +222,20 @@ public class SetupService
         user.NotifyLocks = on.Contains("locks");
         user.NotifyXMajor = on.Contains("xmajor");
         user.AutoFollowFomoTraders = user.AutoFollowPumpTraders = false;
+        if (WaitsForTrial(user)) user.TrialExpiresAt = now.AddHours(await _config.GetNewBotTrialHoursAsync());
         user.SetupState = SetupStates.Done;
+        user.SetupDueAt = null;
+        user.SetupDraft = null;
         await _db.SaveChangesAsync();
         await _traders.SyncCategoryFollowsAsync(userId);
         try { await _activeUsers.RefreshNowAsync(); } catch (Exception ex) { _logger.LogWarning(ex, "Active user cache refresh after setup failed"); }
-        _logger.LogInformation("User {UserId} finished setup: {Choice}", userId, string.Join(", ", on));
+        _logger.LogInformation("User {UserId} {How} setup: {Choice}", userId, onlyIfHeld ? "was started without finishing" : "finished", string.Join(", ", on));
+        return true;
     }
+
+    // One free trial per user, on the new bot, and only for someone without paid access.
+    private static bool WaitsForTrial(User u) => u.SetupState == SetupStates.Held && u.IsOnNewBot && u.TrialExpiresAt == null
+        && !(u.IsRN4L || (u.IsRegisteredNurse && u.RNExpiresAt > DateTime.UtcNow));
 
     // ---------- the Telegram menu ----------
     // One message for everyone it goes to (owner 2026-12-16: no separate texts for new, returning and existing users). The kind
@@ -197,8 +247,9 @@ public class SetupService
         return "*GROUPCHAT: pick your alerts*\n\n"
              + "Live alerts when top FOMO and Pump.fun traders buy, sell, call or post a thesis:\n\n"
              + "👀 | MOONCAT at $85K MC 🟢 traderone bought $2,400\n\n"
-             + (trial ? "Your free trial is on. " : "") + "Pick what you want:\n\n"
+             + (trial ? "Your free trial is on. " : WaitsForTrial(u) ? "Your free trial starts when your alerts do. " : "") + "Pick what you want:\n\n"
              + all
+             + (u.SetupState == SetupStates.Held && u.SetupDueAt != null ? $"\n\nIf you don't save, what is 🟢 starts by itself in {StartsAfter.TotalMinutes:0} minutes." : "")
              + $"\n\nPrefer a bigger screen? [Set it up on the site]({siteLink})";
     }
 
@@ -227,12 +278,61 @@ public class SetupService
         return on;
     }
 
-    public static string DoneText(IReadOnlySet<string> on)
+    public static string DoneText(IReadOnlySet<string> on, User? u = null, bool byItself = false)
     {
         var g = Groups.Where(on.Contains).Select(Label).ToList();
         var x = Extras.Where(on.Contains).Select(Label).ToList();
         var who = g.Count > 0 ? "Alerts from: " + string.Join(", ", g) + "." : "No trader groups.";
         var also = x.Count > 0 ? " Also " + string.Join(", ", x) + "." : "";
-        return $"*You're set.* {who}{also}\n\nChange it any time in your settings.";
+        var lead = byItself ? "*Your alerts are on.* You hadn't saved a choice yet, so we started what was 🟢.\n\n" : "*You're set.* ";
+        var trial = u?.TrialExpiresAt > DateTime.UtcNow && !(u.IsRN4L || (u.IsRegisteredNurse && u.RNExpiresAt > DateTime.UtcNow))
+            ? $"\n\nYour free trial is on, everything unlocked until {u.TrialExpiresAt.Value.ToString("d MMM HH:mm", CultureInfo.InvariantCulture)} UTC." : "";
+        return $"{lead}{who}{also}{trial}\n\nChange it any time in your settings.";
+    }
+}
+
+// Starts the alerts of new users who opened the menu and never saved it, once their wait is over, and tells them.
+public class SetupAutoStartService : BackgroundService
+{
+    private readonly IServiceProvider _services;
+    private readonly ITelegramService _telegram;
+    private readonly ILogger<SetupAutoStartService> _logger;
+
+    public SetupAutoStartService(IServiceProvider services, ITelegramService telegram, ILogger<SetupAutoStartService> logger)
+    { _services = services; _telegram = telegram; _logger = logger; }
+
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try { await Task.Delay(TimeSpan.FromSeconds(20), ct); } catch (OperationCanceledException) { return; }
+            try { await TickAsync(ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { _logger.LogError(ex, "Automatic setup start failed"); }
+        }
+    }
+
+    private async Task TickAsync(CancellationToken ct)
+    {
+        List<(int Id, long ChatId)> due;
+        using (var scope = _services.CreateScope())
+        {
+            var now = DateTime.UtcNow;
+            due = (await scope.ServiceProvider.GetRequiredService<AppDbContext>().Users.AsNoTracking()
+                .Where(u => u.IsActive && u.SetupState == SetupStates.Held && u.SetupDueAt != null && u.SetupDueAt <= now)
+                .Select(u => new { u.Id, u.ChatId }).ToListAsync(ct)).Select(u => (u.Id, u.ChatId)).ToList();
+        }
+        foreach (var (id, chatId) in due)
+        {
+            try
+            {
+                using var scope = _services.CreateScope();   // one each, so a failure never leaks into the next user
+                var on = await scope.ServiceProvider.GetRequiredService<SetupService>().AutoStartAsync(id);
+                if (on == null) continue;
+                var user = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Users.AsNoTracking().FirstAsync(u => u.Id == id, ct);
+                await _telegram.SendPlainMessageAsync(chatId, SetupService.DoneText(on, user, byItself: true), markdown: true, buttonText: "Open my settings",
+                    buttonUrl: await scope.ServiceProvider.GetRequiredService<WebSessionService>().ManageLinkAsync(chatId));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { _logger.LogError(ex, "Automatic setup start failed for user {UserId}", id); }
+        }
     }
 }

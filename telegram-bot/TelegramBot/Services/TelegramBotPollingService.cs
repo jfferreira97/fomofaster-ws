@@ -404,8 +404,7 @@ GROUPCHAT is not affiliated with FOMO or Pump.fun.";
     // in this chat. "_" is percent-encoded so a Markdown link around it is never read as italics.
     private async Task<string> SmartLinkAsync(long chatId)
     {
-        var token = await _serviceProvider.GetRequiredService<WebSessionService>().CreateLoginLinkTokenAsync(chatId);
-        return $"https://groupchat-bot.tech/manage?t={Uri.EscapeDataString(token).Replace("_", "%5F")}";
+        return await _serviceProvider.GetRequiredService<WebSessionService>().ManageLinkAsync(chatId);
     }
 
     private async Task<InlineKeyboardMarkup> BuildManageButtonAsync(long chatId) =>
@@ -445,6 +444,7 @@ GROUPCHAT is not affiliated with FOMO or Pump.fun.";
             if (parts[1] == "t" && parts.Length == 4)
             {
                 if (!on.Remove(parts[2])) on.Add(parts[2]);
+                await setup.SaveDraftAsync(m.Chat.Id, on);
                 await _botClient!.EditMessageReplyMarkupAsync(m.Chat.Id, m.MessageId, setup.MenuKeyboard(kind, on));
                 await _botClient!.AnswerCallbackQueryAsync(cq.Id);
                 return;
@@ -456,7 +456,8 @@ GROUPCHAT is not affiliated with FOMO or Pump.fun.";
             if (user == null) { await _botClient!.AnswerCallbackQueryAsync(cq.Id, "Send /start first"); return; }
             await setup.ApplyAsync(user.Id, on);
             await _botClient!.AnswerCallbackQueryAsync(cq.Id, "Saved");
-            await _botClient!.EditMessageTextAsync(m.Chat.Id, m.MessageId, SetupService.DoneText(on), parseMode: ParseMode.Markdown,
+            user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == user.Id);
+            await _botClient!.EditMessageTextAsync(m.Chat.Id, m.MessageId, SetupService.DoneText(on, user), parseMode: ParseMode.Markdown,
                 replyMarkup: new InlineKeyboardMarkup(InlineKeyboardButton.WithUrl("Open my settings", await SmartLinkAsync(m.Chat.Id))));
         }
         catch (Telegram.Bot.Exceptions.ApiRequestException ex) when (ex.Message.Contains("not modified", StringComparison.OrdinalIgnoreCase))
@@ -535,7 +536,8 @@ GROUPCHAT is not affiliated with FOMO or Pump.fun.";
         switch (command)
         {
             case "/start":
-                // a brand-new chat, or one that had blocked the bot (inactive) and pressed Restart: both get the setup menu, and no alert until they pick
+                // a brand-new chat gets the setup menu, and its alerts start when it saves or after a few minutes; one that had blocked
+                // the bot (inactive) and pressed Restart gets back the settings it had
                 var startBefore = await userService.GetUserByChatIdAsync(chatId);
                 var brandNew = startBefore == null;
                 var cameBack = startBefore != null && !startBefore.IsActive;
@@ -556,20 +558,29 @@ GROUPCHAT is not affiliated with FOMO or Pump.fun.";
                         await scope.ServiceProvider.GetRequiredService<ReferralService>().AttachAsync(chatId, startRef);
                 }
                 catch (Exception ex) { _logger.LogWarning(ex, "Could not record /start payload"); }
-                if (brandNew || cameBack)
+                var startDb = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                if (brandNew) newUser.SetupState = SetupStates.Held;
+                else if (cameBack && newUser.SetupState == SetupStates.Pending) newUser.SetupState = SetupStates.Done;
+                // held, but with follows: they had chosen before they blocked the bot
+                else if (newUser.SetupState == SetupStates.Held && (await startDb.UserCategoryFollows.AnyAsync(f => f.UserId == newUser.Id)
+                    || await startDb.UserTraders.AnyAsync(f => f.UserId == newUser.Id)))
                 {
-                    newUser.SetupState = SetupStates.Held;
-                    await scope.ServiceProvider.GetRequiredService<AppDbContext>().Users.Where(u => u.Id == newUser.Id)
-                        .ExecuteUpdateAsync(s => s.SetProperty(u => u.SetupState, SetupStates.Held));
+                    newUser.SetupState = SetupStates.Done;
+                    cameBack = true;
                 }
+                if (newUser.SetupState != SetupStates.Held) newUser.SetupDueAt = null;
+                else if (!(newUser.SetupDueAt > DateTime.UtcNow)) newUser.SetupDueAt = DateTime.UtcNow + SetupService.StartsAfter;
+                await startDb.Users.Where(u => u.Id == newUser.Id)
+                    .ExecuteUpdateAsync(s => s.SetProperty(u => u.SetupState, newUser.SetupState).SetProperty(u => u.SetupDueAt, newUser.SetupDueAt));
 
                 // One-shot free trial: only on the NEW bot, only if this chat has never had
                 // one before (TrialExpiresAt still null), and only if they're not already a
                 // paying subscriber (no point granting a trial on top of real access). Applies
-                // equally to a brand-new signup and an old-bot user migrating over for the
-                // first time — both look identical here (TrialExpiresAt null either way).
+                // to an old-bot user migrating over for the first time. A new signup's starts with
+                // their alerts instead (SetupService.ApplyAsync), so none of it runs out unseen.
                 var trialGranted = false;
                 if (_isNewBotInstance
+                    && newUser.SetupState != SetupStates.Held
                     && newUser.TrialExpiresAt == null
                     && !HasActiveSubscription(newUser))
                 {
@@ -588,9 +599,10 @@ GROUPCHAT is not affiliated with FOMO or Pump.fun.";
                 var (startPrice, startDays) = await ConfiguredPriceAsync(scope.ServiceProvider.GetRequiredService<AppConfigService>());
                 // the smart link: the button under the message signs the user in
                 var smart = await SmartLinkAsync(chatId);
-                var settingsLine = "";   // one way to the settings: the button under the message (owner 2026-12-16)
+                // one way to the settings: the button under the message (owner 2026-12-16)
+                var settingsLine = cameBack ? "\n\nYour alerts are on again, with the settings you had." : "";
                 string welcome;
-                if (brandNew || cameBack || newUser.SetupState != SetupStates.Done)
+                if (newUser.SetupState != SetupStates.Done)
                 {
                     // the welcome IS the setup: whose alerts they want, ticked from the defaults, a link to do it on the site instead
                     var setup = scope.ServiceProvider.GetRequiredService<SetupService>();

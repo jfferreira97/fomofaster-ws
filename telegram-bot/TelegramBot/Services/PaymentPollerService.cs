@@ -243,6 +243,7 @@ public class PaymentPollerService : BackgroundService
         var now = DateTime.UtcNow;
         var justExpired = await dbContext.Users
             .Where(u => u.TrialExpiresAt != null && u.TrialExpiresAt < now && !u.TrialExpiryNotified
+                     && u.SetupState != SetupStates.Held   // nothing is being sent to them, so nothing "still arrives"
                      && !u.IsRN4L && !(u.IsRegisteredNurse && u.RNExpiresAt > now))
             .ToListAsync();
         if (justExpired.Count == 0) return;
@@ -298,6 +299,7 @@ public class PaymentPollerService : BackgroundService
         var window = TimeSpan.FromHours(Math.Max(1, trialHours) * 0.25);
         var trialUsers = await db.Users.AsNoTracking()
             .Where(u => u.IsActive && u.TrialExpiresAt != null && u.TrialExpiresAt > now && u.TrialExpiresAt < now + window
+                     && u.SetupState != SetupStates.Held
                      && !u.IsRN4L && !(u.IsRegisteredNurse && u.RNExpiresAt > now))
             .Select(u => new { u.ChatId, u.TrialExpiresAt })
             .ToListAsync();

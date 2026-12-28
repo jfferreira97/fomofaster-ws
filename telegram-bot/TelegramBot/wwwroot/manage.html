@@ -1470,6 +1470,7 @@
         <div class="su-foot">
             <div class="su-total" id="suTotal"></div>
             <button class="su-go" id="suGo" type="button">Save</button>
+            <div class="su-note" id="suNote"></div>
         </div>
     </div>
 </div>
@@ -1866,7 +1867,10 @@ function renderSetup() {
         const r = document.createElement('span'); r.className = 'su-rate'; r.textContent = rateText(o.perHour); b.querySelector('b').after(r);
         b.querySelector('small').textContent = o.desc || '';
         b.querySelector('.su-sw').textContent = o.on ? 'On' : 'Off';
-        b.addEventListener('click', () => { o.on = !o.on; renderSetup(); });
+        b.addEventListener('click', () => {
+            o.on = !o.on; renderSetup();
+            fetch(`${API}/api/manage/setup/draft`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: setupBody() }).catch(() => null);
+        });
         return b;
     };
     document.getElementById('suGroups').replaceChildren(...setup.groups.map(opt));
@@ -1875,11 +1879,13 @@ function renderSetup() {
     const total = [...setup.groups, ...setup.extras].filter((o) => o.on).reduce((t, o) => t + (o.perHour || 0), 0);
     document.getElementById('suTotal').innerHTML = any ? 'With this: <b>' + bothRates(total) + '</b>' : 'Pick at least one';
     document.getElementById('suGo').disabled = !any;
+    document.getElementById('suNote').textContent = any && setup.startsByItself ? `If you leave without saving, what is on starts by itself in ${setup.startsByItself} minutes.` : '';
 }
+const setupBody = () => JSON.stringify({ groups: setup.groups.filter((g) => g.on).map((g) => g.id), extras: Object.fromEntries(setup.extras.map((x) => [x.id, !!x.on])) });
 document.getElementById('suGo').addEventListener('click', async () => {
     const go = document.getElementById('suGo'); go.disabled = true; go.textContent = 'Saving…';
     const r = await fetch(`${API}/api/manage/setup`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ groups: setup.groups.filter((g) => g.on).map((g) => g.id), extras: Object.fromEntries(setup.extras.map((x) => [x.id, !!x.on])) }) }).catch(() => null);
+        body: setupBody() }).catch(() => null);
     if (!r?.ok) { go.disabled = false; go.textContent = 'Save'; showToast("Couldn't save. Try again."); return; }
     history.replaceState(null, '', location.pathname); window.scrollTo(0, 0);
     document.getElementById('setupScreen').style.display = 'none';

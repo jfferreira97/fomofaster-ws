@@ -8,7 +8,7 @@ public interface ITelegramService
     Task SendTestMessageAsync(long chatId, string message);
     Task<object> GetUpdatesAsync();
     bool IsConfigured();
-    Task<bool> SendPlainMessageAsync(long chatId, string message);
+    Task<bool> SendPlainMessageAsync(long chatId, string message, bool markdown = false, string? buttonText = null, string? buttonUrl = null);
 
     // An X Major Interaction alert to every user who gets them (preference on, not muted), through the same priority queue. Not for the owner.
     Task SendXMajorAlertAsync(XMajorAlert alert);

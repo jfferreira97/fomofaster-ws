@@ -34,6 +34,10 @@ public class WebSessionService
     public Task<string> CreateLoginLinkTokenAsync(long chatId) =>
         CreateAsync(LoginLinkPurpose, chatId, LoginLinkLifetime);
 
+    // the user's own sign-in link to their settings; "_" is percent-encoded so Markdown around it is never read as italics
+    public async Task<string> ManageLinkAsync(long chatId) =>
+        $"https://groupchat-bot.tech/manage?t={Uri.EscapeDataString(await CreateLoginLinkTokenAsync(chatId)).Replace("_", "%5F")}";
+
     public Task<long?> ValidateLoginLinkTokenAsync(string? token) =>
         ValidateAsync(LoginLinkPurpose, token);
 

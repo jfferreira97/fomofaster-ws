@@ -173,18 +173,35 @@ public class ManageController : ControllerBase
         if (user == null) return error!;
         var on = await setup.CurrentAsync(user);
         object Opt(string id) => new { id, label = SetupService.Pretty(id), desc = SetupService.Desc(id), perHour = Math.Round(setup.PerHour(id), 2), on = on.Contains(id) };
-        return Ok(new { status = "success", groups = SetupService.Groups.Select(Opt), extras = SetupService.Extras.Select(Opt) });
+        var startsByItself = user.SetupState == SetupStates.Held && user.SetupDueAt != null ? (int?)SetupService.StartsAfter.TotalMinutes : null;
+        return Ok(new { status = "success", startsByItself, groups = SetupService.Groups.Select(Opt), extras = SetupService.Extras.Select(Opt) });
     }
 
     public record SetupRequest(List<string>? Groups, Dictionary<string, bool>? Extras);
+
+    private static HashSet<string> Picked(SetupRequest req)
+    {
+        var on = (req.Groups ?? new()).Where(SetupService.Groups.Contains).ToHashSet();
+        foreach (var x in SetupService.Extras) if (req.Extras != null && req.Extras.TryGetValue(x, out var v) && v) on.Add(x);
+        return on;
+    }
+
+    // What is switched on so far, before Save: it is what starts if they leave without saving.
+    [HttpPost("setup/draft")]
+    public async Task<IActionResult> SetupDraft([FromBody] SetupRequest req, [FromServices] SetupService setup)
+    {
+        var (user, error) = await ResolveSubscriberAsync();
+        if (user == null) return error!;
+        await setup.SaveDraftAsync(user.ChatId, Picked(req));
+        return Ok(new { status = "success" });
+    }
 
     [HttpPost("setup")]
     public async Task<IActionResult> SaveSetup([FromBody] SetupRequest req, [FromServices] SetupService setup)
     {
         var (user, error) = await ResolveSubscriberAsync();
         if (user == null) return error!;
-        var on = (req.Groups ?? new()).Where(SetupService.Groups.Contains).ToHashSet();
-        foreach (var x in SetupService.Extras) if (req.Extras != null && req.Extras.TryGetValue(x, out var v) && v) on.Add(x);
+        var on = Picked(req);
         if (on.Count == 0) return BadRequest(new { status = "error", message = "Pick at least one" });
         await setup.ApplyAsync(user.Id, on);
         return Ok(new { status = "success" });

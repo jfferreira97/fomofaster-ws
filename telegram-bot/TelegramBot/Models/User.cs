@@ -49,6 +49,10 @@ public class User
     public decimal PerpMinUsd { get; set; } = 1000m;
     // First setup (SetupService): 0 = done, 1 = not done but alerts keep coming, 2 = not done and nothing is sent yet.
     public int SetupState { get; set; }
+    // While SetupState is 2: when the alerts start by themselves with what is on in the menu (null = only when they save), and what
+    // they have switched on so far, comma separated (null = nothing touched, the defaults).
+    public DateTime? SetupDueAt { get; set; }
+    public string? SetupDraft { get; set; }
     // Features being tried before everyone gets them, comma separated ("xmajor"). The owner always has every one.
     public string? Features { get; set; }
     public decimal? LockMinPercent { get; set; } = 2m;        // % of the token's supply locked (default raised from 1 on 2026-11-15)
@@ -72,9 +76,8 @@ public class User
     // only reachable via the deprecated bot, true = message via the new bot instead.
     public bool IsOnNewBot { get; set; }
 
-    // One-shot free trial granted on a user's first /start on the NEW bot only (see
-    // TelegramBotPollingService), regardless of whether they're a brand-new signup or an
-    // old-bot user migrating over. Null = never granted. Non-null and in the future = full
+    // One-shot free trial, on the NEW bot only: a brand-new user's starts when their alerts do (SetupService), an old-bot
+    // user migrating over gets it on their first /start (TelegramBotPollingService). Null = never granted. Non-null and in the future = full
     // (non-obfuscated) alerts, same as an active subscription — see TelegramService's
     // HasFullAccess. Non-null and in the past = trial used up; never re-granted since the
     // grant check requires this to still be null.

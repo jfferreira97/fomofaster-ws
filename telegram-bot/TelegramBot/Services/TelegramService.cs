@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Telegram.Bot;
 using Telegram.Bot.Types.Enums;
+using Telegram.Bot.Types.ReplyMarkups;
 using TelegramBot.Data;
 using TelegramBot.Hubs;
 using TelegramBot.Models;
@@ -748,7 +749,7 @@ public class TelegramService : ITelegramService
         }).ToList();
     }
 
-    public async Task<bool> SendPlainMessageAsync(long chatId, string message)
+    public async Task<bool> SendPlainMessageAsync(long chatId, string message, bool markdown = false, string? buttonText = null, string? buttonUrl = null)
     {
         if (_botClient == null)
         {
@@ -771,6 +772,8 @@ public class TelegramService : ITelegramService
             await targetClient.SendTextMessageAsync(
                 chatId: chatId,
                 text: finalMessage,
+                parseMode: markdown ? ParseMode.Markdown : null,
+                replyMarkup: buttonText != null && buttonUrl != null ? new InlineKeyboardMarkup(InlineKeyboardButton.WithUrl(buttonText, buttonUrl)) : null,
                 disableWebPagePreview: true
             );
 

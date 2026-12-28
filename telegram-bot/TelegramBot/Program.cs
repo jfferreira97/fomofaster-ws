@@ -88,6 +88,7 @@ builder.Services.AddHostedService<NotificationRetentionService>(); // Purges Not
 builder.Services.AddSingleton<SetupRatesService>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<SetupRatesService>()); // alerts per hour per setup choice, every 30 min
 builder.Services.AddScoped<SetupService>();
+builder.Services.AddHostedService<SetupAutoStartService>(); // starts a new user's alerts when they never save the setup menu
 builder.Services.AddSingleton<ActiveUserCache>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<ActiveUserCache>()); // In-memory active-user pool for the notification hot path
 builder.Services.AddHttpClient(); // For Helius API calls and DexScreener API calls
