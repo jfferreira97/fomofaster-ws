@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const R = require('./resolve.cjs');
 const J7 = require('./j7.cjs');
+const OUT = require('./outage.cjs');
 
 const DIR = path.join(__dirname, 'data');
 fs.mkdirSync(DIR, { recursive: true });
@@ -567,6 +568,9 @@ function newIn(t, p) {
   const inText = cas.some(c => t.text.includes(c)), inSub = cas.some(c => t.subText.includes(c));
   return { ...t, mentions: names, urls, subUrls, text: inText ? t.text : '', subText: inSub ? t.subText : '', subHandle: sub || (inSub || subUrls.length ? t.subHandle : null) };
 }
+// a lookup of an account that can alert says how it ended (outage.cjs): fine, an error, or no answer at all
+const look = (who, p) => (relevant(who) ? OUT.watch('look', p) : p);
+const broke = (what) => (e) => { OUT.fail('look', e); log(what, e.message); };
 const urlsOf = (b) => (b?.urls || []).map(u => String(u.url || u.expanded_url || u)).filter(Boolean);
 async function onAxiomFrame(raw) {
   if (!raw || raw[0] !== '{' || !raw.includes('"platform"')) return;
@@ -599,7 +603,7 @@ async function onEvent(e, via, known = true) {
       const add = newIn(t, k.parts); if (!add) return;
       const ts0 = Date.now(), tm2 = {};
       log('more in the ' + via + ' copy @' + who, t.id, [...add.mentions.map(m => '@' + m), add.subHandle && '@' + add.subHandle, ...add.urls, ...add.subUrls].filter(Boolean).join(' ').slice(0, 160));
-      await R.resolvePost(add, { live: true, tm: tm2, onFound: (cands) => emit({ handle: who, arrivedMs: arrived, tweetId: t.id, type: t.type, subId: t.subId, subHandle: t.subHandle, text: t.text, latMs: t.latMs, resolveMs: Date.now() - ts0, resolveParts: tm2, alerted: k.alerted, via, k: key, suggest: !known }, cands).catch(x => log('emit err', x.message)) });
+      await look(who, R.resolvePost(add, { live: true, tm: tm2, onFound: (cands) => emit({ handle: who, arrivedMs: arrived, tweetId: t.id, type: t.type, subId: t.subId, subHandle: t.subHandle, text: t.text, latMs: t.latMs, resolveMs: Date.now() - ts0, resolveParts: tm2, alerted: k.alerted, via, k: key, suggest: !known }, cands).catch(broke('emit err')) }));
       return;
     }
     k.parts = parts(t); k.alerted = new Set();
@@ -613,14 +617,14 @@ async function onEvent(e, via, known = true) {
     if (relevant(who)) for (const h of [who, t.subHandle, ...t.mentions].filter((x, i, a) => x && a.indexOf(x) === i).slice(0, 7)) xProfile(h).catch(() => {});
     const alerted = k.alerted;
     const srcOf = () => ({ handle: who, via, k: key, suggest: !known, arrivedMs: arrived, tweetId: t.id, type: t.type, subId: t.subId, subHandle: t.subHandle, text: t.text, latMs: t.latMs, resolveMs: Date.now() - tr0, resolveParts: tm, alerted });
-    const onFound = (cands) => emit(srcOf(), cands).catch(e => log('emit err', e.message));
+    const onFound = (cands) => emit(srcOf(), cands).catch(broke('emit err'));
     // Axiom cuts long posts ("…") and lists only the mentions it kept: a big account's monthly roundup named a project
     // at character 2200 of 4091 and we never saw it. For an account that can alert, the whole post is read from X while
     // what the cut one names is already looked up; then only what the whole one adds.
     if (/…\s*$/.test(t.text) && relevant(who)) {
       const cutWord = (t.text.match(/\S*…\s*$/) || [''])[0].replace(/…\s*$/, '').toLowerCase();
       const first = { ...t, text: t.text.replace(/\S*…\s*$/, ''), mentions: t.mentions.filter(m => !cutWord.includes('@' + m)), urls: t.urls.filter(x => !/…/.test(x)) };
-      const early = R.resolvePost(first, { tm, onFound }).catch(e => log('resolve err', e.message));
+      const early = look(who, R.resolvePost(first, { tm, onFound })).catch(e => log('resolve err', e.message));
       const tf0 = Date.now();
       const full = await X.tweetCard(t.id).catch(() => null);
       if (full && full.text && full.text.length > t.text.length) {
@@ -632,8 +636,8 @@ async function onEvent(e, via, known = true) {
         log('full text @' + who, t.id, full.text.length + ' chars,', t.mentions.length, 'mentions', tm.fullText + 'ms');
       }
       const rest = { ...t, subHandle: null, subText: '', subUrls: [], mentions: t.mentions.filter(m => !first.mentions.includes(m) && m !== t.subHandle), urls: t.urls.filter(x => !first.urls.includes(x)) };
-      await Promise.all([early, R.resolvePost(rest, { tm, onFound })]);
-    } else await R.resolvePost(t, { live: relevant(who), tm, onFound });
+      await Promise.all([early, look(who, R.resolvePost(rest, { tm, onFound }))]);
+    } else await look(who, R.resolvePost(t, { live: relevant(who), tm, onFound }));
     if (known) remember(t);
   } else {
     const p = e.payload || {};
@@ -660,7 +664,7 @@ async function onEvent(e, via, known = true) {
         R.casIn(o.targetUrl || '').then(found(() => ({ src: 'profile-link-ca' }))),
         o.targetUrl ? R.byDomainLive(o.targetUrl, relevant(who)).then(found(x => ({ src: x.src === 'search-site' ? 'search-site' : 'profile-site', site: o.targetUrl }))) : null,
       ];
-      await Promise.all(jobs.map(j => j && j.catch(e => log('follow err', e.message))));
+      await look(who, Promise.all(jobs.map(j => j && j.catch(broke('follow err')))));
       log('FOLLOW @' + who, '-> @' + target, '(' + o.targetFollowers + ')', any ? 'HAS TOKEN' : '');
     } else if (o.userBio) {
       await emit({ handle: who }, (await R.casIn(o.userBio)).map(x => ({ ...x, how: 'own-bio-ca', target: null })));
@@ -786,15 +790,23 @@ async function checkMarkets() {
   fs.writeFileSync(path.join(DIR, 'state.json'), JSON.stringify({ at: new Date().toISOString(), signals: signals.size, ...idx, lastAxiomFrameAgoSec: Math.round((now - lastAxiomFrame) / 1000) }));
 }
 
+async function tellOwner(text) {
+  if (!process.env.ADMIN_BOT_TOKEN || !process.env.ALERT_CHAT_ID) return true;   // nobody to tell
+  const r = await fetch(`https://api.telegram.org/bot${process.env.ADMIN_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: process.env.ALERT_CHAT_ID, text }), signal: AbortSignal.timeout(10000) }).catch(() => null);
+  return !!r?.ok;
+}
+// it keeps going down: one message, and one more once it has stayed up for half an hour
 async function tellIfCrashing() {
   const F = path.join(DIR, 'starts.json'); let l = []; try { l = JSON.parse(fs.readFileSync(F, 'utf8')); } catch {}
-  const now = Date.now(); l = l.filter(x => now - x.at < 6 * 3600e3); l.push({ at: now });
+  const now = Date.now(); l = l.filter(x => x.told || now - x.at < 6 * 3600e3); l.push({ at: now });
   const many = l.filter(x => now - x.at < 30 * 60e3).length >= 4 && !l.some(x => x.told);
-  if (many && process.env.ADMIN_BOT_TOKEN && process.env.ALERT_CHAT_ID) {
-    const r = await fetch(`https://api.telegram.org/bot${process.env.ADMIN_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: process.env.ALERT_CHAT_ID, text: '⚠️ X Major Interaction: it started 4 times in 30 min, it keeps going down. Alerts are missing meanwhile.' }), signal: AbortSignal.timeout(10000) }).catch(() => null);
-    if (r && r.ok) l[l.length - 1].told = true;
-  }
+  if (many && await tellOwner('⚠️ X Major Interaction: it started 4 times in 30 min, it keeps going down. Alerts are missing meanwhile.')) l[l.length - 1].told = true;
   fs.writeFileSync(F, JSON.stringify(l));
+  const calm = async () => {
+    if (await tellOwner('✅ X Major Interaction: back to normal, it has stayed up for 30 min.')) fs.writeFileSync(F, JSON.stringify([{ at: now }]));
+    else setTimeout(calm, 60e3);
+  };
+  if (l.some(x => x.told)) setTimeout(calm, 30 * 60e3);
 }
 (async () => {
   tellIfCrashing().catch(e => log('starts', e.message));
@@ -816,6 +828,7 @@ async function tellIfCrashing() {
   await Promise.race([R.guest.start(), new Promise(r => setTimeout(r, 5000))]);
   // before the Chromes: it also covers for them while they start
   J7.start({ log, onEvent: (e, known) => onEvent(e, 'j7', known) }).catch(e => log('j7', e.message));
+  OUT.start({ send: tellOwner, file: path.join(DIR, 'outage.json'), log, probes: R.probes });
   for (const port of ACCOUNTS) await connect(port);
   detectScanners(); setInterval(detectScanners, 3600e3);
   tgCommands();
@@ -845,14 +858,10 @@ async function tellIfCrashing() {
   setInterval(async () => {
     const probs = [];
     for (const port of ACCOUNTS) { const ago = Date.now() - (lastFrame[port] || 0); if (ago > 20 * 60e3) probs.push('no posts from Axiom account ' + (port === 9334 ? 1 : 2) + ' for ' + (lastFrame[port] ? Math.round(ago / 60e3) + ' min' : 'ever') + ' (logged out of Axiom, or its Chrome / tab died)'); }
-    if (health.profFail >= 10 && health.profFail > health.profOk) probs.push('X profile lookups failing (' + health.profFail + ' failed, ' + health.profOk + ' ok): the ownership check is blocking every follow / mention alert');
-    if (health.dexFail >= 5 && health.dexFail > health.dexOk) probs.push('DexScreener refusing us (' + health.dexFail + ' failed, ' + health.dexOk + ' ok): no token prices, no alerts');
     probs.push(...J7.problems());
     if (health.tweets === 0) probs.push('0 posts received in the last 30 min');
-    // the pinned / recent-posts reads (X guest API + embed timeline): the owner wants a Telegram message when they break
+    // DexScreener, X and the lookup itself have their own watch (outage.cjs), a minute at a time
     const X = R.xStats;
-    if (X.pinLimited + X.tlLimited >= 3) probs.push('X is rate-limiting the pinned / recent-posts reads (' + JSON.stringify(X) + '): a coin that is only in a dev pinned post is missed until it clears (pauses 15 min, then retries)');
-    if (X.pinFail >= 3 && X.pinFail > X.pinOk) probs.push('X pinned-post reads failing (' + X.pinFail + ' failed, ' + X.pinOk + ' ok): X may have closed guest access or changed its API; bio / site / search still work');
     if ((X.relFail + X.relLimited) >= 3 && (X.relFail + X.relLimited) > X.relOk) probs.push('X follow checks failing (' + X.relOk + ' ok, ' + X.relFail + ' failed, ' + X.relLimited + ' refused): alerts go out without the "already follows" line; X may have closed friendships/show to guests');
     log('health', JSON.stringify({ ...health, x: { ...R.xStats }, j7: J7.state.on ? J7.state.posts : 'off' }), probs.length ? 'PROBLEMS ' + probs.join(' | ') : 'ok');
     for (const k in R.xStats) R.xStats[k] = 0;

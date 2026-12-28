@@ -2,6 +2,7 @@
 // x.com to sign the request, and only then asks: three round trips, ~380 ms. Here a few passes and the signing key are kept ready
 // and the connection stays open, so a read is one round trip, ~110 ms. When that fails, the library's own way is tried once.
 const https = require('https');
+const OUT = require('./outage.cjs');
 const PASSES = 3, PASS_MS = 45 * 60e3, KEY_MS = 30 * 60e3;
 let fast = null, slow = null, key = null, keyAt = 0, keyRun = null, turn = 0, filling = null, failedAt = 0;
 let passes = []; // { cred, at, tired }
@@ -48,10 +49,11 @@ const st = { fast: 0, slow: 0 };
 async function ask(kind, name, args) {
   if (!fast) start();
   if (usable().length) {
-    try { const v = await fast[kind][name](...args); st.fast++; return v; } catch {}
+    try { const v = await fast[kind][name](...args); st.fast++; OUT.ok('x'); return v; } catch {}
   } else fill();
   st.slow++;
-  return slow[kind][name](...args);
+  // an account or a post that is gone is an empty answer, not an error
+  try { const v = await slow[kind][name](...args); OUT.ok('x'); return v; } catch (e) { OUT.fail('x', e); throw e; }
 }
 const details = (h) => ask('user', 'details', [h]);
 const timeline = (id, n) => ask('user', 'timeline', [id, n]);

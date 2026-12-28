@@ -5,6 +5,7 @@ const path = require('path');
 const https = require('https');
 const zlib = require('zlib');
 const X = require('./xguest.cjs');
+const OUT = require('./outage.cjs');
 const DIR = path.join(__dirname, 'data');
 
 const SOL_CA = /\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g;
@@ -36,9 +37,13 @@ function getOpen(url, ms, again = true) {
 }
 let blockedUntil = 0, backoff = 60e3; const searchTimes = [];
 async function dex(url, ms) {
+  try { const v = await dexAsk(url, ms); OUT.ok('dex'); return v; } catch (e) { OUT.fail('dex', e); throw e; }
+}
+async function dexAsk(url, ms) {
   if (Date.now() < blockedUntil) throw new Error('dexscreener backoff');
   const r = await getOpen(url, ms);
   if (r.status === 429 || r.status === 403) { blockedUntil = Date.now() + backoff; backoff = Math.min(backoff * 2, 15 * 60e3); throw new Error('dexscreener ' + r.status); }
+  if (r.status >= 500) throw new Error('dexscreener ' + r.status);
   backoff = 60e3;
   return JSON.parse(r.body);
 }
@@ -412,4 +417,11 @@ async function follows(a, b) {
   return null;
 }
 
-module.exports = { xUser, casInBio, guest: X, follows, xStats, resolvePost, byHandle, timelineCas, pinnedOf, casIn, byDomain, byDomainLive, setProfileFn, dominant, dexTokens, norm, loadIndex };
+// asked for on purpose (outage.cjs): a coin and an account that are always there. No answer, or one without them, = that source is broken
+const PROBE_CA = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+const probes = {
+  dex: async () => (await casIn(PROBE_CA)).length === 1 && (await dexSearch('bonk')).length > 0,
+  x: async () => { const u = await X.details('solana'); return !!u?.id && (await X.timeline(u.id, 20))?.list?.length > 0; },
+};
+
+module.exports = { probes, xUser, casInBio, guest: X, follows, xStats, resolvePost, byHandle, timelineCas, pinnedOf, casIn, byDomain, byDomainLive, setProfileFn, dominant, dexTokens, norm, loadIndex };
