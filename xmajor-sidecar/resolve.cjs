@@ -54,14 +54,22 @@ function dexTokens(chain, addrs) {
   const k = chain + '|' + addrs.join(','), c = justAsked.get(k); if (c && Date.now() - c.at < 2000) return c.p;
   return keepAsked(k, askTokens(chain, addrs));
 }
+// A pool nobody trades in keeps the price of its last trade for years ($MEOW, 2026-12-28: a pool from 2024 with no money in it said $17.4M for a
+// coin worth $15K). So the price comes from the pools that traded in the last hour, the one with the most liquidity among them. Without
+// one the price is only an estimate (traded: false) and must never count as a high. Liquidity and age stay those of the most liquid pool.
+const MIN_VOL_1H = 500;
+function pickPool(pools) {
+  const liq = (p) => p.liquidity?.usd || 0, most = (l) => l.reduce((b, p) => (b && liq(b) >= liq(p) ? b : p), null);
+  const main = most(pools), live = most(pools.filter(p => (p.volume?.h1 || 0) >= MIN_VOL_1H && (p.marketCap || p.fdv) > 0));
+  if (!main) return null;
+  if (!live) return { ...main, traded: false };
+  return { ...main, marketCap: live.marketCap, fdv: live.fdv, priceUsd: live.priceUsd, volume: live.volume, traded: true };
+}
 async function askTokens(chain, addrs) {
   const ps = await dex(`https://api.dexscreener.com/tokens/v1/${chain}/${addrs.join(',')}`, 10000);
-  const best = {};
-  for (const p of Array.isArray(ps) ? ps : []) {
-    const a = p.baseToken?.address && norm(p.baseToken.address);
-    if (a && (!best[a] || (p.liquidity?.usd || 0) > (best[a].liquidity?.usd || 0))) best[a] = p;
-  }
-  return best; // keyed by normalised address
+  const pools = {};
+  for (const p of Array.isArray(ps) ? ps : []) { const a = p.baseToken?.address && norm(p.baseToken.address); if (a) (pools[a] ||= []).push(p); }
+  return Object.fromEntries(Object.entries(pools).map(([a, l]) => [a, pickPool(l)])); // keyed by normalised address
 }
 async function lookupCa(ca) {
   const chains = ca.startsWith('0x') ? ['base', 'bsc', 'ethereum'] : ['solana'];
@@ -84,8 +92,9 @@ async function anyChain(ca) {
   let ps = []; try { ps = (await dex('https://api.dexscreener.com/latest/dex/tokens/' + ca, 6000)).pairs || []; } catch { return null; }
   const mine = ps.filter(p => p.baseToken?.address && norm(p.baseToken.address) === ca);
   const rank = (p) => { const i = ['base', 'bsc', 'ethereum'].indexOf(p.chainId); return i < 0 ? 9 : i; };
-  const b = mine.sort((x, y) => rank(x) - rank(y) || (y.liquidity?.usd || 0) - (x.liquidity?.usd || 0))[0];
-  if (!b) return null;
+  const first = mine.sort((x, y) => rank(x) - rank(y) || (y.liquidity?.usd || 0) - (x.liquidity?.usd || 0))[0];
+  if (!first) return null;
+  const b = pickPool(mine.filter(p => p.chainId === first.chainId));
   keepAsked(b.chainId + '|' + ca, Promise.resolve({ [ca]: b }));   // the check that follows needs these same market numbers
   return { chain: b.chainId, address: ca, symbol: b.baseToken.symbol };
 }

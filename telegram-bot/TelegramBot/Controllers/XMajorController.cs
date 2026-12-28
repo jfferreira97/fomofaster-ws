@@ -81,7 +81,7 @@ public class XMajorController : ControllerBase
             hidden,
             mutes = anon ? new List<object>() : await MyMutesAsync(uid, full),
             alerts = rows.Select(x => XMajorShape.Shape(x, XMajorShape.IsHidden(Utc(x.At), full, now),
-                cur.TryGetValue((x.Chain, x.Address), out var c) ? c : null, now, Links, CachedPerf(x.Id, now))),
+                cur.TryGetValue((x.Chain, x.Address), out var c) ? XMajorShape.Believable(x, c, now) : null, now, Links, CachedPerf(x.Id, now))),
         });
     }
 
@@ -303,7 +303,7 @@ public class XMajorController : ControllerBase
 
     private static async Task<ChartOut> ApproxAsync(XMajorAlert a, DateTime at, DateTime now, ILogger log)
     {
-        var cur = (await XMajorPrices.CurrentMcAsync(new[] { (a.Chain, a.Address) }, log)).TryGetValue((a.Chain, a.Address), out var c) ? c : (double?)null;
+        var cur = (await XMajorPrices.CurrentMcAsync(new[] { (a.Chain, a.Address) }, log)).TryGetValue((a.Chain, a.Address), out var c) ? XMajorShape.Believable(a, c, now) : null;
         var perf = XMajorShape.Perf(a, cur, now);
         var ageMin = Math.Max(1, (now - at).TotalMinutes);
         var pts = new List<double[]> { new[] { 0d, 1d } };

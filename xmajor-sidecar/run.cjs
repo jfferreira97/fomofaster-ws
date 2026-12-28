@@ -749,7 +749,7 @@ async function vipWinCases() {
   for (const [chain, list] of Object.entries(byChain)) {
     let best = {}; try { best = await R.dexTokens(chain, [...new Set(list.map(s => s.address))].slice(0, 30)); } catch (e) { log('wincase dex', e.message); continue; }
     for (const s of list) {
-      const p = best[s.address]; if (!p) continue;
+      const p = best[s.address]; if (!p || !p.traded) continue;   // a price nobody traded at is not a high
       const mc = snap(p).mc; if (!(mc > 0)) continue;
       s.peakMc = Math.max(s.peakMc || 0, mc);
       if (s.id && s.peakMc > (s.sentPeak || s.start.mc) * 1.1) { s.sentPeak = s.peakMc; toBackend('peak', { key: s.id, peakMc: s.peakMc, at: new Date().toISOString() }); }

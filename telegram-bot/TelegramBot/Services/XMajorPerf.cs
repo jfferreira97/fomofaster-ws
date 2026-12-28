@@ -17,6 +17,12 @@ public static class XMajorShape
 
     public static bool IsHidden(DateTime atUtc, bool full, DateTime nowUtc) => !full && nowUtc - atUtc < HiddenFor;
 
+    // The market cap now, unless it is one nobody trades at that says the coin is higher than it was ever seen: an old empty pool keeps its
+    // last price for years, and that must never read as a gain. In the alert's first 24 h, while the price now can still be its peak, someone must
+    // have traded in the last hour; later, in the last day.
+    public static double? Believable(XMajorAlert a, (double Mc, int Traded)? cur, DateTime nowUtc) =>
+        cur is { } c && (c.Mc <= Math.Max(a.Mc, a.PeakMc ?? 0) || c.Traded >= ((nowUtc - DateTime.SpecifyKind(a.At, DateTimeKind.Utc)).TotalHours <= 24 ? 2 : 1)) ? c.Mc : null;
+
     public static double? R2(double? x) => x is { } v && !double.IsNaN(v) && !double.IsInfinity(v) ? Math.Round(v, 2) : null;
 
     // Relative performance of one alert. curMc = market cap now (DexScreener), null when unknown.
@@ -73,8 +79,9 @@ public static class XMajorShape
 // 10 minutes), a 429 or an error rests the source for a minute, and stale numbers beat none.
 public static class XMajorPrices
 {
+    private const double MinVol = 500;
     private static readonly HttpClient Http = Make();
-    private static readonly ConcurrentDictionary<string, (DateTime At, double? Mc)> Cache = new();
+    private static readonly ConcurrentDictionary<string, (DateTime At, double? Mc, int Traded)> Cache = new();
     private static readonly SemaphoreSlim Gate = new(2);
     private static DateTime _restUntil = DateTime.MinValue;
 
@@ -94,8 +101,8 @@ public static class XMajorPrices
         return ChainInfo.FromAlias(chain.Trim().ToLowerInvariant()) is { } c ? ChainInfo.DexScreenerSlug(c) : null;
     }
 
-    // (chain alias, address) -> market cap now. Missing = unknown.
-    public static async Task<Dictionary<(string Chain, string Address), double>> CurrentMcAsync(IEnumerable<(string Chain, string Address)> tokens, ILogger? log = null)
+    // (chain alias, address) -> market cap now, and when its pool last traded: 2 in the last hour, 1 in the last day, 0 longer ago. Missing = unknown.
+    public static async Task<Dictionary<(string Chain, string Address), (double Mc, int Traded)>> CurrentMcAsync(IEnumerable<(string Chain, string Address)> tokens, ILogger? log = null)
     {
         var want = tokens.Where(t => !string.IsNullOrEmpty(t.Address)).Select(t => (t.Chain, t.Address, Slug: SlugOf(t.Chain))).Where(t => t.Slug != null).Distinct().ToList();
         var now = DateTime.UtcNow;
@@ -112,9 +119,9 @@ public static class XMajorPrices
             catch (Exception ex) { log?.LogDebug("xmajor prices: {Error}", ex.Message); }
             if (Cache.Count > 5000) foreach (var k in Cache.Where(x => now - x.Value.At > TimeSpan.FromHours(1)).Select(x => x.Key).ToList()) Cache.TryRemove(k, out _);
         }
-        var res = new Dictionary<(string, string), double>();
+        var res = new Dictionary<(string, string), (double, int)>();
         foreach (var t in want)
-            if (Cache.TryGetValue(Key(t.Slug!, t.Address), out var c) && c.Mc is > 0 and var mc) res[(t.Chain, t.Address)] = mc;
+            if (Cache.TryGetValue(Key(t.Slug!, t.Address), out var c) && c.Mc is > 0 and var mc) res[(t.Chain, t.Address)] = (mc, c.Traded);
         return res;
     }
 
@@ -127,7 +134,7 @@ public static class XMajorPrices
             if (r.StatusCode == System.Net.HttpStatusCode.TooManyRequests || (int)r.StatusCode >= 500) { _restUntil = DateTime.UtcNow.AddMinutes(1); return; }
             if (!r.IsSuccessStatusCode) return;
             using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
-            var best = new Dictionary<string, (double Liq, double Mc)>(StringComparer.OrdinalIgnoreCase);
+            var best = new Dictionary<string, (double Liq, double Mc, int Traded)>(StringComparer.OrdinalIgnoreCase);
             if (doc.RootElement.ValueKind == JsonValueKind.Array)
                 foreach (var p in doc.RootElement.EnumerateArray())
                 {
@@ -135,11 +142,13 @@ public static class XMajorPrices
                     var mc = Num(p, "marketCap") ?? Num(p, "fdv") ?? 0;
                     if (mc <= 0) continue;
                     var liq = p.TryGetProperty("liquidity", out var l) ? Num(l, "usd") ?? 0 : 0;
-                    if (!best.TryGetValue(ba, out var o) || liq > o.Liq) best[ba] = (liq, mc);
+                    // the pool that traded most recently goes first; among equals, the most liquidity
+                    var traded = !p.TryGetProperty("volume", out var vol) ? 0 : (Num(vol, "h1") ?? 0) >= MinVol ? 2 : (Num(vol, "h24") ?? 0) >= MinVol ? 1 : 0;
+                    if (!best.TryGetValue(ba, out var o) || (traded != o.Traded ? traded > o.Traded : liq > o.Liq)) best[ba] = (liq, mc, traded);
                 }
             var now = DateTime.UtcNow;
             foreach (var a in addrs)
-                Cache[Key(slug, a)] = (now, best.TryGetValue(a, out var b) ? b.Mc : null);
+                Cache[Key(slug, a)] = best.TryGetValue(a, out var b) ? (now, b.Mc, b.Traded) : (now, null, 0);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) { _restUntil = DateTime.UtcNow.AddSeconds(30); log?.LogDebug("xmajor prices {Slug}: {Error}", slug, ex.Message); }
