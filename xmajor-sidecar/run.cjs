@@ -740,10 +740,10 @@ async function axiom(port = 9334) {
 }
 
 // ---------- follow-up market checks ----------
-// ---------- VIP win cases to the owner (owner 2026-12-15: no win cases for trending / locks, but he DOES want to see when a
-// VIP alert worked) ----------
-// Every alert of the last 24 h is priced every 2 min (DexScreener, one batched call). When its market cap first reaches 2x,
-// 5x, 10x the alert's, a short note goes to the owner as a reply under that alert: it is the case a win post would be made of.
+// ---------- VIP win cases ----------
+// Every alert of the last 24 h is priced every 2 min (DexScreener, one batched call). A new high goes to the backend, and the first time
+// it reaches 2x, 5x, 10x the alert's market cap is written to vip-cases.jsonl: the case a win post would be made of. Nothing goes to
+// Telegram (owner 2026-12-28).
 const WIN_STEPS = [2, 5, 10];
 async function vipWinCases() {
   let devs = {}; try { devs = JSON.parse(fs.readFileSync(path.join(DIR, 'devs.json'), 'utf8')); } catch {}
@@ -761,13 +761,8 @@ async function vipWinCases() {
       const step = WIN_STEPS.filter(k => x >= k).pop();
       if (!step || (s.winStep || 0) >= step) continue;
       s.winStep = step;
-      const mins = Math.round((Date.now() - s.at) / 60e3), took = mins < 120 ? mins + ' min' : (mins / 60).toFixed(1) + ' h';
-      const html = `✅ <b>X Major Interaction case</b> · <a href="https://dexscreener.com/${s.chain}/${s.address}">$${esc(s.symbol)}</a> reached ${x.toFixed(1)}x (${fmtK(s.start.mc)} → ${fmtK(s.peakMc)} mc) ${took} after @${esc(s.who)} ${verbOf(s)} it\n<code>${s.address}</code>`;
       log('VIP CASE', '$' + s.symbol, '@' + s.who, step + 'x');
       fs.appendFileSync(path.join(DIR, 'vip-cases.jsonl'), JSON.stringify({ at: new Date().toISOString(), who: s.who, how: s.how, target: s.target || null, symbol: s.symbol, address: s.address, chain: s.chain, alertAt: new Date(s.at).toISOString(), startMc: s.start.mc, peakMc: s.peakMc, step, tweetId: s.tweetId || null }) + '\n');
-      try {
-        await fetch(`https://api.telegram.org/bot${process.env.ADMIN_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: process.env.ALERT_CHAT_ID, text: html, parse_mode: 'HTML', disable_web_page_preview: true, ...(s.tgMsgId ? { reply_to_message_id: s.tgMsgId, allow_sending_without_reply: true } : {}) }), signal: AbortSignal.timeout(10000) });
-      } catch (e) { log('wincase tg', e.message); }
     }
   }
 }
@@ -873,7 +868,7 @@ async function tellIfCrashing() {
     J7.state.posts = 0;
   }, 30 * 60e3);
   setInterval(() => checkMarkets().catch(e => log('check err', e.message)), 30e3);
-  if (process.env.ADMIN_BOT_TOKEN && process.env.ALERT_CHAT_ID) setInterval(() => vipWinCases().catch(e => log('wincase err', e.message)), 120e3);
+  setInterval(() => vipWinCases().catch(e => log('wincase err', e.message)), 120e3);
   // hourly: add tokens our traders touched since the last pass (only unchecked ones are fetched)
   setInterval(() => { const cp = require('child_process').spawn(process.execPath, [path.join(__dirname, 'build-index.cjs')], { stdio: 'ignore' }); cp.on('exit', () => { idx = R.loadIndex(); }); }, 3600e3);
   // daily: rotate the Axiom list (hot accounts from the last 72h in, dead weight out); checked hourly
