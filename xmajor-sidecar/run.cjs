@@ -194,8 +194,9 @@ async function alertWorthy(s) {
   const aff = affiliated(s); if (aff) { s.affiliated = aff; return false; }
   if (!(s.start.mc > 0) || s.start.mc > 20e6) return false;
   // a follow / reply / mention / repost of an old, established project's account is not trench news ($BMT followed, then replied to, 2026-12-15)
-  // nor is a coin under 3 h old: mostly tweet launches, minted off the post itself (owner 2026-12-15, first 24 h, then 3 h)
-  if (s.start.ageMin != null && s.start.ageMin < 180) { s.affiliated = 'launched ' + (s.start.ageMin < 60 ? Math.round(s.start.ageMin) + ' min' : Math.round(s.start.ageMin / 60) + ' h') + ' before (under 3 h old)'; return false; }
+  // a young coin is held back only for the accounts with a minAgeMin in vip-rules.json: the ones that post new launches all day
+  // (owner 2026-12-30; from 2026-12-15 it was every account, under 3 h)
+  if (rule?.minAgeMin && s.start.ageMin != null && s.start.ageMin < rule.minAgeMin) { s.affiliated = 'launched ' + (s.start.ageMin < 60 ? Math.round(s.start.ageMin) + ' min' : Math.round(s.start.ageMin / 60) + ' h') + ' before (under ' + rule.minAgeMin / 60 + ' h old)'; return false; }
   if (['follow', 'reply', 'mention', 'quote', 'retweet'].includes(s.how) && s.start.ageMin > 180 * 1440 && s.start.mc > 3e6) { s.affiliated = 'established project (' + Math.round(s.start.ageMin / 1440) + ' days old)'; return false; }
   const f = await followersOf(s.who);
   s.followers = f;
