@@ -1,5 +1,5 @@
-// The accounts that never leave the Axiom lists and always pass the major-account bar: data/max-bid.json (lowercase handles, no @).
-// The last good copy is kept in max-bid.last.json and used while the file is missing, broken or empty. Never returns an empty list: null = no copy at all.
+// The accounts that never leave the Axiom lists and always pass the major-account bar: data/fixed.json (lowercase handles, no @).
+// The last good copy is kept in fixed.last.json and used while the file is missing, broken or empty. Never returns an empty list: null = no copy at all.
 const fs = require('fs');
 const path = require('path');
 const DIR = path.join(__dirname, 'data');
@@ -12,7 +12,7 @@ const read = (f) => {
   } catch { return null; }
 };
 function loader(dir = DIR, log = console.error) {
-  const file = path.join(dir, 'max-bid.json'), last = path.join(dir, 'max-bid.last.json');
+  const file = path.join(dir, 'fixed.json'), last = path.join(dir, 'fixed.last.json');
   let good = null, stamp = null, warned = false;
   return () => {
     let now = null; try { const s = fs.statSync(file); now = s.mtimeMs + ':' + s.size; } catch {}
@@ -27,7 +27,7 @@ function loader(dir = DIR, log = console.error) {
     }
     stamp = null;
     if (!good) good = read(last);
-    if (!warned) { warned = true; log('max-bid.json is missing or broken: ' + (good ? 'using the last good list (' + good.length + ')' : 'and there is no earlier copy')); }
+    if (!warned) { warned = true; log('fixed.json is missing or broken: ' + (good ? 'using the last good list (' + good.length + ')' : 'and there is no earlier copy')); }
     return good;
   };
 }

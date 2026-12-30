@@ -37,7 +37,7 @@ const due = () => st.login?.gone ? stamp() !== fileAt : Date.now() - triedAt > (
 
 // ---------- accounts: the fixed list and everything on our X lists, when J7 has them for free; an untracked one leaves here too ----------
 const ours = () => {
-  const out = new Set(low(read('max-bid.json', read('max-bid.last.json', []))));
+  const out = new Set(low(read('fixed.json', read('fixed.last.json', []))));
   let files = []; try { files = fs.readdirSync(DIR).filter(f => /^axiom-subs(-\d+)?\.json$/.test(f)); } catch {}
   for (const f of files) for (const h of low(read(f, []))) out.add(h);
   for (const h of low(read('untracked.json', []))) out.delete(h);

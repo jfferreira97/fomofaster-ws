@@ -64,7 +64,7 @@ const actBy = {}; for (const t of readJsonl('tweets.jsonl')) if (now - t.arrived
     for (const f of fs.readdirSync(DIR).filter(f => /^axiom-subs(-\d+)?\.json$/.test(f) && f !== 'axiom-subs' + SUF + '.json')) { try { for (const h of JSON.parse(fs.readFileSync(path.join(DIR, f), 'utf8'))) watched.add(h); } catch {} }
 
     // scanner / launcher bots (detected by run.cjs: mostly-CA posts, many a day) post what already moves: first out, never back
-    // max-bid.json: the fixed accounts (chains, launchpads, founders...): always on the list, first in, never out
+    // fixed.json: the fixed accounts (chains, launchpads, founders...): always on the list, first in, never out
     const must = require('./fixed-list.cjs').fixedAccounts();
     if (!must) throw new Error('no list of fixed accounts: rotating now could drop them');
     // proven market movers (movers-study.cjs on traders' citations, impact.cjs on everything run.cjs saw): kept and added like fixed

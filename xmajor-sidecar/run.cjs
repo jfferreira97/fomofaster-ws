@@ -86,7 +86,7 @@ R.setProfileFn(xProfile);
 let supCache = { at: 0, m: {} };
 // Major-account bar (30k followers alone
 // lets in paid callers and projects' own accounts). Reach that the trenches actually watch:
-//   the fixed list (max-bid.json); an account whose posts moved existing tokens at least twice (movers*.json);
+//   the fixed list (fixed.json); an account whose posts moved existing tokens at least twice (movers*.json);
 //   30k+ followers AND 1000+ Axiom traders tracking it; 100k+ followers AND 400+ trackers; or 500k+ followers.
 // On the 38 alerts of 2026-12-14/15 this keeps toly, solana, jessepollak, degeneratenews, whaleinsider and drops every
 // account the owner untracked by hand.
