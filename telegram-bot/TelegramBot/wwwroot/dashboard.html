@@ -710,6 +710,40 @@
             .pipe-wrap { padding: 8px; background: transparent; border: 0; }
             table.m-stack td .pipe-note { margin-top: 3px; }
         }
+        /* Trackers tab: the X accounts behind X Major alerts, and the profile card on hover (the feed's, simpler) */
+        .tk-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 4px; }
+        .tk-bar input[type=search] { flex: 1 1 180px; min-width: 0; max-width: 280px; height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--inset); color: var(--text); font: inherit; font-size: 13.5px; }
+        .tk-chip { height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line-2); background: transparent; color: var(--text-2); font: 600 12.5px var(--font); cursor: pointer; white-space: nowrap; }
+        .tk-chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+        .tk-chip span { margin-left: 5px; color: var(--text-3); font-weight: 500; }
+        #trackersTable th button { all: unset; cursor: pointer; white-space: nowrap; }
+        #trackersTable th button:hover { color: var(--text); }
+        #trackersTable th button:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 3px; border-radius: 3px; }
+        #trackersTable th[aria-sort] button { color: var(--accent-2); }
+        #trackersTable th[aria-sort=descending] button::after { content: " ↓"; }
+        #trackersTable th[aria-sort=ascending] button::after { content: " ↑"; }
+        #trackersTable td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        #trackersTable a.tk-h { color: var(--text); font-weight: 600; text-decoration: none; }
+        #trackersTable a.tk-h:hover { text-decoration: underline; }
+        @media (min-width: 861px) { #trackersTable td.row-actions { display: table-cell; text-align: right; } }
+        .tk-sub { font-size: 12px; font-weight: 400; color: var(--text-3); }
+        .tk-hot { color: var(--amber); font-weight: 600; }
+        .tk-yes { color: var(--green); }
+        .tk-more { display: block; margin: 14px auto 0; }
+        #tkSort { display: none; }
+        @media (max-width: 860px) { #tkSort { display: block; flex: 1 1 150px; height: 40px; } .tk-chip { height: 38px; } .tk-bar input[type=search] { max-width: none; flex-basis: 100%; height: 40px; font-size: 16px; } #trackersTable td.num { white-space: normal; } }
+        #tkPop { position: fixed; z-index: 60; width: 320px; border: 1px solid #425464; border-radius: 14px; overflow: hidden; background: #15202B; color: #fff; box-shadow: var(--shadow-2); font-size: 14px; line-height: 1.4; }
+        #tkPop[hidden] { display: none; }
+        #tkPop a { color: #6CC9FB; text-decoration: none; }
+        #tkPop .ban { height: 96px; background: #22303c; }
+        #tkPop .ban img { display: block; width: 100%; height: 100%; object-fit: cover; }
+        #tkPop .in { padding: 0 14px 14px; }
+        #tkPop .av { display: block; width: 60px; height: 60px; margin-top: -30px; border-radius: 50%; border: 3px solid #15202B; background: #2a3744; object-fit: cover; position: relative; }
+        #tkPop .nm { margin-top: 6px; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+        #tkPop .hd, #tkPop .jn { color: #8B98A6; }
+        #tkPop .bio { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; color: #dfe5ea; }
+        #tkPop .ff { margin-top: 8px; color: #8B98A6; } #tkPop .ff b { color: #fff; }
+
         /* Trader study tab */
         .st-meta { display: grid; gap: 4px; margin: 14px 0 6px; font-size: var(--fs-sm); color: var(--text-2); line-height: 1.5; }
         .st-meta b { color: var(--text); }
@@ -758,6 +792,7 @@
             <span class="tab-sep" aria-hidden="true"></span>
             <button type="button" class="tab" role="tab" data-tab="categories" onclick="switchTab('categories')">Categories</button>
             <button type="button" class="tab" role="tab" data-tab="study" onclick="switchTab('study')">Study</button>
+            <button type="button" class="tab" role="tab" data-tab="trackers" onclick="switchTab('trackers')">Trackers</button>
             <button type="button" class="tab" role="tab" data-tab="accumulation" onclick="switchTab('accumulation')">Accumulation</button>
             <button type="button" class="tab" role="tab" data-tab="settings" onclick="switchTab('settings')">Add traders</button>
             <span class="tab-sep" aria-hidden="true"></span>
@@ -949,6 +984,46 @@
                             <tbody id="studyTableBody"><tr><td colspan="7" class="muted">Loading…</td></tr></tbody>
                         </table>
                         <div class="hint" style="margin-top:12px;">Hidden from users the whole time: no alerts, lists, categories or trending. A call counts once its 24 h are over and the daily re-rate has replayed it on live 1-second trades (follower in 2 s after the trader). Shown per metric: the share of calls that reached 2x and 3x within 24 h of that entry, and the jump: how far the price ran in those 2 s. A metric gives a verdict only with 30+ live calls spread over 4+ different days. <b>Passes</b> when 40%+ of the calls make 2x and 25%+ make 3x, and the other metric is not a clear fail. <b>Dismissed</b> when every metric with a verdict is under 30% at 2x and under 15% at 3x, after 21 days without passing, after 7 days with fewer than 7 calls, or after 5 days with nothing at all; a dismissed trader can be picked again after 30 days, counting from zero. A user adding one takes it out of the study at once.</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Trackers Tab: the X accounts watched for X Major alerts -->
+        <div id="trackers-tab" class="tab-content">
+            <div class="chat-area" style="overflow-y: auto;">
+                <div class="settings-container">
+                    <div class="settings-section">
+                        <div class="section-head">
+                            <div class="settings-section-title">X trackers</div>
+                            <span class="meta" id="tkUpdated"></span>
+                            <button onclick="loadTrackers()" class="btn btn-secondary btn-sm">Refresh</button>
+                        </div>
+                        <div class="tk-bar">
+                            <input type="search" id="tkSearch" placeholder="Find an account" aria-label="Find an account" oninput="tkShown = 100; tkRender()">
+                            <span id="tkChips" style="display:contents"></span>
+                            <select id="tkSort" aria-label="Sort by" onchange="tkKey = this.value; tkDir = tkKey === 'handle' ? 1 : -1; tkRender()">
+                                <option value="addedAt">Last added</option><option value="fresh">Most new coins</option><option value="coins">Most coins</option><option value="sent">Most alerts</option><option value="followers">Followers</option><option value="lastAt">Last seen on a coin</option><option value="handle">Name</option>
+                            </select>
+                        </div>
+                        <table id="trackersTable" class="m-stack">
+                            <thead>
+                                <tr>
+                                    <th data-k="handle"><button type="button" onclick="tkSortBy('handle')">Account</button></th>
+                                    <th data-k="addedAt"><button type="button" onclick="tkSortBy('addedAt')">Added</button></th>
+                                    <th class="r" data-k="followers"><button type="button" onclick="tkSortBy('followers')">Followers</button></th>
+                                    <th data-k="alerts" title="Whether a touch by this account can become a Telegram alert, and why"><button type="button" onclick="tkSortBy('alerts')">Sends alerts</button></th>
+                                    <th class="r" data-k="coins" title="Different coins it touched since 14 December"><button type="button" onclick="tkSortBy('coins')">Coins</button></th>
+                                    <th class="r" data-k="fresh" title="Of those, how many were under 3 h old. Many of them means a launch account or a bot"><button type="button" onclick="tkSortBy('fresh')">New coins</button></th>
+                                    <th class="r" data-k="sent" title="Telegram alerts sent because of it"><button type="button" onclick="tkSortBy('sent')">Alerts</button></th>
+                                    <th data-k="lastAt"><button type="button" onclick="tkSortBy('lastAt')">Last coin</button></th>
+                                    <th data-k="noNew" title="On: no Telegram alert when it touches a coin under 3 h old. Everything else still alerts"><button type="button" onclick="tkSortBy('noNew')">Mute new coins</button></th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody id="trackersBody"><tr><td colspan="10" class="muted">Loading…</td></tr></tbody>
+                        </table>
+                        <button type="button" id="tkMore" class="btn btn-secondary btn-sm tk-more" onclick="tkShown += 200; tkRender()" hidden>Show more</button>
                     </div>
                 </div>
             </div>
@@ -2038,6 +2113,8 @@
                 loadCategoryBoard();
             } else if (tabName === 'study') {
                 loadStudy();
+            } else if (tabName === 'trackers') {
+                loadTrackers();
             }
         }
 
@@ -2360,6 +2437,119 @@
         let paymentsData = [];
 
         // ---- Referrals tab ----
+        // ---------- Trackers ----------
+        let tkRows = [], tkKey = 'addedAt', tkDir = -1, tkFilter = 'all', tkShown = 100;
+        const tkFilters = {
+            all: ['All', t => !t.removed],
+            alerts: ['Send alerts', t => !t.removed && t.alerts],
+            auto: ['Send alerts, added automatically', t => !t.removed && t.alerts && !t.fixed],
+            muted: ['New coins muted', t => !t.removed && t.noNew],
+            removed: ['Removed', t => t.removed],
+        };
+        const tkNum = n => n == null ? '—' : n >= 1e6 ? (n / 1e6).toFixed(1).replace('.0', '') + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'K' : n >= 1e3 ? (n / 1e3).toFixed(1).replace('.0', '') + 'K' : String(n);
+        const tkWhy = w => { const m = /^(hot, )?(\d+) traders \/ (\d+) tokens$/.exec(w); return m ? 'cited by ' + m[2] + (m[2] === '1' ? ' trader' : ' traders') + ' on ' + m[3] + (m[3] === '1' ? ' coin' : ' coins') : ({ 'must-watch': 'fixed account', fixed: 'fixed account', 'market mover': 'its posts moved coins', 'axiom top-tracked': 'among the most tracked' })[w] || w; };
+        async function loadTrackers() {
+            try {
+                const res = await fetch('/api/dashboard/trackers');
+                if (!res.ok) throw new Error(res.status === 502 ? 'the X tracker is not answering' : 'error ' + res.status);
+                tkRows = await res.json();
+                tkRender();
+                document.getElementById('tkUpdated').textContent = 'updated ' + new Date().toLocaleTimeString();
+            } catch (e) {
+                document.getElementById('trackersBody').innerHTML = '<tr><td colspan="10" class="muted">Could not load: ' + stEsc(e.message) + '</td></tr>';
+            }
+        }
+        function tkSortBy(k) {
+            if (tkKey === k) tkDir = -tkDir; else { tkKey = k; tkDir = k === 'handle' ? 1 : -1; }
+            tkRender();
+        }
+        function tkRender() {
+            tkHide();
+            document.getElementById('tkChips').innerHTML = Object.entries(tkFilters).map(([k, [label, ok]]) => '<button type="button" class="tk-chip' + (k === tkFilter ? ' on' : '') + '" aria-pressed="' + (k === tkFilter) + '" onclick="tkFilter=\'' + k + '\';tkShown=100;tkRender()">' + label + '<span>' + tkRows.filter(ok).length + '</span></button>').join('');
+            const key = tkFilter === 'removed' && tkKey === 'addedAt' ? 'removedAt' : tkKey;
+            document.querySelectorAll('#trackersTable th[data-k]').forEach(th => { if (th.dataset.k === tkKey) th.setAttribute('aria-sort', tkDir > 0 ? 'ascending' : 'descending'); else th.removeAttribute('aria-sort'); });
+            document.getElementById('tkSort').value = tkKey;
+            const q = document.getElementById('tkSearch').value.trim().replace(/^@/, '').toLowerCase();
+            const rows = tkRows.filter(t => (q ? t.handle.includes(q) : tkFilters[tkFilter][1](t)));   // a search looks everywhere, removed ones too
+            rows.sort((a, b) => {
+                const x = a[key], y = b[key];
+                if (x == null || y == null) return (x == null) - (y == null) || a.handle.localeCompare(b.handle);   // unknown always last
+                return (typeof x === 'string' ? x.localeCompare(y) : x - y) * tkDir || a.handle.localeCompare(b.handle);
+            });
+            document.getElementById('trackersBody').innerHTML = rows.slice(0, tkShown).map(t => {
+                const h = stEsc(t.handle), spam = t.coins >= 5 && t.fresh / t.coins >= .5;
+                const added = t.removed
+                    ? 'removed ' + (t.removedAt ? stAgo(t.removedAt) : 'by hand')
+                    : (t.addedAt ? stAgo(t.addedAt) : 'by hand or before 14 Dec') + (t.addedWhy ? '<div class="tk-sub">' + stEsc(tkWhy(t.addedWhy)) + '</div>' : '');
+                return '<tr data-h="' + h + '">'
+                    + '<td class="m-lead"><a class="tk-h" href="https://x.com/' + h + '" target="_blank" rel="noopener">@' + h + '</a>' + (t.fixed ? ' <span class="badge badge-blue plain">fixed</span>' : '') + '</td>'
+                    + '<td data-label="Added"><div>' + added + '</div></td>'
+                    + '<td class="num" data-label="Followers">' + tkNum(t.followers) + '</td>'
+                    + '<td data-label="Sends alerts">' + (t.alerts ? '<div><span class="tk-yes">Yes</span>' + (t.fixed ? '' : '<div class="tk-sub">' + stEsc(t.alerts) + '</div>') + '</div>' : '<span class="tk-sub">No</span>') + '</td>'
+                    + '<td class="num" data-label="Coins">' + t.coins + '</td>'
+                    + '<td class="num" data-label="New coins">' + (t.fresh ? '<span class="' + (spam ? 'tk-hot' : '') + '">' + t.fresh + ' <span class="tk-sub">' + Math.round(100 * t.fresh / t.coins) + '%</span></span>' : '0') + '</td>'
+                    + '<td class="num" data-label="Alerts">' + t.sent + '</td>'
+                    + '<td class="nw" data-label="Last coin">' + (t.lastAt ? stAgo(t.lastAt) : '—') + '</td>'
+                    + '<td data-label="Mute new coins">' + (t.removed ? '' : '<input type="checkbox" class="switch" aria-label="Mute new coins from @' + h + '"' + (t.noNew ? ' checked' : '') + '>') + '</td>'
+                    + '<td class="row-actions" data-label="">' + (t.removed ? '<button type="button" class="btn btn-secondary btn-sm" data-a="allow">Allow again</button>' : '<button type="button" class="btn btn-danger btn-sm" data-a="remove">Remove</button>') + '</td>'
+                    + '</tr>';
+            }).join('') || '<tr><td colspan="10" class="muted">No accounts here.</td></tr>';
+            document.getElementById('tkMore').hidden = rows.length <= tkShown;
+        }
+        async function tkPost(what, body) {
+            const r = await fetch('/api/dashboard/trackers/' + what, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+            if (!r.ok) throw new Error(r.status === 502 ? 'the X tracker is not answering' : 'error ' + r.status);
+        }
+        document.getElementById('trackersBody').addEventListener('change', async e => {
+            const h = e.target.closest('tr')?.dataset.h, t = tkRows.find(x => x.handle === h); if (!t || !e.target.matches('.switch')) return;
+            const on = e.target.checked; e.target.disabled = true;
+            try { await tkPost('nonew', { handle: h, on }); t.noNew = on; } catch (err) { e.target.checked = !on; alert('Not saved: ' + err.message); }
+            e.target.disabled = false;
+        });
+        document.getElementById('trackersBody').addEventListener('click', async e => {
+            const b = e.target.closest('button[data-a]'), h = b?.closest('tr')?.dataset.h, t = tkRows.find(x => x.handle === h); if (!t) return;
+            const off = b.dataset.a === 'remove';
+            if (off && !confirm('Remove @' + h + ' from every tracker?' + (t.fixed ? '\n\nIt is a fixed account.' : '') + '\n\nIt is not added again by itself. You can undo it under Removed.')) return;
+            b.disabled = true; b.textContent = off ? 'Removing…' : 'Allowing…';
+            try { await tkPost(b.dataset.a, { handle: h }); await loadTrackers(); } catch (err) { b.disabled = false; b.textContent = off ? 'Remove' : 'Allow again'; alert('Not done: ' + err.message); }
+        });
+        // the X profile, on hover over the name (desktop)
+        const tkPop = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'tkPop', hidden: true })), tkProf = new Map();
+        let tkT = 0, tkOn = null;
+        function tkHide() { clearTimeout(tkT); tkOn = null; tkPop.hidden = true; }
+        function tkDraw(a, p) {
+            if (tkOn !== a) return;
+            const web = u => /^https?:\/\//i.test(u || '') ? stEsc(u) : '';
+            const img = (u, c) => web(u) ? '<img class="' + c + '" referrerpolicy="no-referrer" alt="" src="' + web(u) + '" onerror="this.style.visibility=\'hidden\'">' : '';
+            tkPop.innerHTML = '<div class="ban">' + img(p.banner, '') + '</div><div class="in">' + (img(p.avatar, 'av') || '<span class="av"></span>')
+                + '<div class="nm">' + stEsc(p.name || p.handle) + '</div><div class="hd">@' + stEsc(p.handle) + '</div>'
+                + (p.note ? '<div class="bio hd">' + p.note + '</div>' : '') + (p.bio ? '<div class="bio">' + stEsc(p.bio) + '</div>' : '')
+                + (web(p.site) ? '<div class="bio"><a href="' + web(p.site) + '" target="_blank" rel="noopener">' + stEsc(p.site.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')) + '</a></div>' : '')
+                + (p.joined ? '<div class="jn">Joined ' + new Date(p.joined).toLocaleDateString([], { month: 'short', year: 'numeric' }) + '</div>' : '')
+                + '<div class="ff">' + (p.following != null ? '<b>' + tkNum(p.following) + '</b> Following &nbsp; ' : '') + '<b>' + tkNum(p.followers) + '</b> Followers</div></div>';
+            tkPop.hidden = false;
+            const r = a.getBoundingClientRect(), high = tkPop.offsetHeight, below = innerHeight - r.bottom;
+            tkPop.style.left = Math.max(8, Math.min(r.left, innerWidth - 328)) + 'px';
+            tkPop.style.top = (below >= high + 12 || below >= r.top ? r.bottom + 6 : Math.max(8, r.top - high - 6)) + 'px';
+        }
+        async function tkShow(a) {
+            tkOn = a;
+            const h = a.closest('tr').dataset.h, t = tkRows.find(x => x.handle === h), known = { handle: h, followers: t?.followers };
+            if (tkProf.has(h)) return tkDraw(a, tkProf.get(h));
+            tkDraw(a, { ...known, note: 'Loading…' });
+            let p = null; try { const r = await fetch('/api/dashboard/trackers/profile?handle=' + encodeURIComponent(h)); if (r.ok) p = await r.json(); } catch { }
+            if (p) tkProf.set(h, p);
+            tkDraw(a, p || { ...known, note: 'X did not return this profile.' });
+        }
+        document.getElementById('trackersBody').addEventListener('mouseover', e => {
+            const a = e.target.closest('a.tk-h'); if (!a || a === tkOn || !matchMedia('(hover: hover)').matches) return;
+            clearTimeout(tkT); tkT = setTimeout(() => tkShow(a), 250);
+        });
+        document.getElementById('trackersBody').addEventListener('mouseout', e => { if (e.target.closest('a.tk-h')) { clearTimeout(tkT); tkT = setTimeout(tkHide, 200); } });
+        tkPop.addEventListener('mouseenter', () => clearTimeout(tkT));
+        tkPop.addEventListener('mouseleave', () => { tkT = setTimeout(tkHide, 200); });
+        document.querySelector('#trackers-tab .chat-area').addEventListener('scroll', tkHide, { passive: true });
+
         // ---------- Trader study ----------
         function stEsc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
         function stAgo(iso) {

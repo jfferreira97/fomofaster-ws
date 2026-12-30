@@ -91,13 +91,15 @@ let supCache = { at: 0, m: {} };
 // On the 38 alerts of 2026-12-14/15 this keeps toly, solana, jessepollak, degeneratenews, whaleinsider and drops every
 // account the owner untracked by hand.
 const { fixedAccounts } = require('./fixed-list.cjs');
-function vipWhy(h, f = followers[h] || 0) {
+function vipWhy(h, f = followers[h] || 0, known = null) {   // known: the movers already read, when asked about every account at once
   if (Date.now() - supCache.at > 600e3) { try { supCache = { at: Date.now(), m: JSON.parse(fs.readFileSync(path.join(DIR, 'axiom-support.json'), 'utf8')) }; } catch { supCache.at = Date.now(); } }
   const tr = supCache.m[h] || 0;
   const must = fixedAccounts() || [];
-  let movers = {};
-  try { movers = JSON.parse(fs.readFileSync(path.join(DIR, 'movers.json'), 'utf8')); } catch {}
-  try { movers = { ...JSON.parse(fs.readFileSync(path.join(DIR, 'movers-live.json'), 'utf8')), ...movers }; } catch {}
+  let movers = known || {};
+  if (!known) {
+    try { movers = JSON.parse(fs.readFileSync(path.join(DIR, 'movers.json'), 'utf8')); } catch {}
+    try { movers = { ...JSON.parse(fs.readFileSync(path.join(DIR, 'movers-live.json'), 'utf8')), ...movers }; } catch {}
+  }
   // must-watch-notes.json: who the account is ("President @ Solana Foundation · via Grok"), shown in the admin copy only
   if (must.includes(h)) { try { const n = JSON.parse(fs.readFileSync(path.join(DIR, 'must-watch-notes.json'), 'utf8'))[h]; if (n) return n; } catch {} return 'fixed account'; }
   if (movers[h] && movers[h].events >= 2) return 'moved ' + movers[h].events + ' tokens before';
@@ -261,7 +263,7 @@ function links(s) {
 // alert, or a reply "untrack" / "tira" / "remove" to an alert, takes that account off both Axiom lists for good.
 const UNTRACKED = path.join(DIR, 'untracked.json');
 const untracked = () => { try { return JSON.parse(fs.readFileSync(UNTRACKED, 'utf8')); } catch { return []; } };
-async function untrack(h) {
+async function untrack(h, by = 'owner (telegram)') {
   h = h.toLowerCase().replace(/^@/, '');
   const done = []; let failed = false;
   for (const [port, pg] of Object.entries(pages)) {
@@ -281,7 +283,7 @@ async function untrack(h) {
   // rotate.cjs never adds anything in rotation-skip.json back
   const sk = path.join(DIR, 'rotation-skip.json'); try { const l = JSON.parse(fs.readFileSync(sk, 'utf8')); if (!l.includes(h)) { l.push(h); fs.writeFileSync(sk, JSON.stringify(l)); } } catch {}
   log('UNTRACK @' + h, 'removed on', done.join(',') || 'no account (already gone?)');
-  fs.appendFileSync(path.join(DIR, 'untracked.jsonl'), JSON.stringify({ at: new Date().toISOString(), handle: h, by: 'owner (telegram)', removedOn: done }) + '\n');
+  fs.appendFileSync(path.join(DIR, 'untracked.jsonl'), JSON.stringify({ at: new Date().toISOString(), handle: h, by, removedOn: done }) + '\n');
   return done;
 }
 async function tgCommands() {
@@ -831,7 +833,12 @@ async function tellIfCrashing() {
   // 127.0.0.1 only: the backend's admin "delete" on the feed untracks an account the same way the Telegram button does
   // GET /profile?handle=h: the account's X profile (banner, bio, site, counts) for the feed's hover card; 6 h cache, X as a guest
   const profCache = new Map();
+  const trackers = require('./trackers.cjs')({ dir: DIR, vipWhy, fixed: fixedAccounts, followers: () => followers });
   require('http').createServer((req, res) => {
+    if (req.method === 'GET' && req.url === '/trackers') {
+      try { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(trackers.list())); } catch (e) { log('trackers', e.message); res.writeHead(500).end(); }
+      return;
+    }
     const pm = req.method === 'GET' && /^\/profile\?handle=@?(\w{1,15})$/.exec(req.url || '');
     if (pm) {
       const h = pm[1].toLowerCase(), hit = profCache.get(h);
@@ -840,12 +847,17 @@ async function tellIfCrashing() {
       X.profileCard(h).then((p) => { profCache.set(h, { at: Date.now(), p }); if (profCache.size > 2000) profCache.delete(profCache.keys().next().value); send(p); }).catch(() => send(null));
       return;
     }
-    if (req.method !== 'POST' || req.url !== '/untrack') { res.writeHead(404).end(); return; }
+    if (req.method !== 'POST' || !['/untrack', '/nonew', '/allow'].includes(req.url)) { res.writeHead(404).end(); return; }
     let b = ''; req.on('data', d => { b += d; if (b.length > 1000) req.destroy(); });
     req.on('end', async () => {
-      let h = null; try { h = String(JSON.parse(b).handle || '').toLowerCase().replace(/^@/, ''); } catch {}
+      let h = null, j = {}; try { j = JSON.parse(b); h = String(j.handle || '').toLowerCase().replace(/^@/, ''); } catch {}
       if (!/^\w{1,15}$/.test(h || '')) { res.writeHead(400).end(); return; }
-      const done = await untrack(h).catch(() => []);
+      if (req.url !== '/untrack') {
+        try { if (req.url === '/nonew') trackers.setNoNew(h, j.on === true); else trackers.allow(h); log('trackers', req.url.slice(1), '@' + h, j.on ?? ''); res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}'); }
+        catch (e) { log('trackers', req.url, '@' + h, e.message); res.writeHead(500).end(); }
+        return;
+      }
+      const done = await untrack(h, j.by === 'dashboard' ? 'owner (dashboard)' : undefined).catch(() => []);
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, removedOn: done }));
     });
   }).listen(Number(process.env.XMAJOR_PORT || 8143), '127.0.0.1').on('error', e => log('untrack server', e.message));
