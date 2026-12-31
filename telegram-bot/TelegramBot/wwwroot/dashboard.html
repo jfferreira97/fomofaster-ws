@@ -731,6 +731,14 @@
         .tk-yes { color: var(--green); }
         .tk-more { display: block; margin: 14px auto 0; }
         #tkSort { display: none; }
+        .tk-sug { padding: 14px 0; border-top: 1px solid var(--line-2); }
+        .tk-sug:first-child { border-top: 0; padding-top: 4px; }
+        .tk-sug a { color: var(--text); font-weight: 600; text-decoration: none; }
+        .tk-sug a:hover { text-decoration: underline; }
+        .tk-sug p { margin: 6px 0 10px; max-width: 75ch; color: var(--text-2); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+        .tk-sug .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+        .tk-day { margin: 12px 0 4px; font-size: 12.5px; font-weight: 600; color: var(--text-3); }
+        @media (max-width: 860px) { .tk-sug .acts .btn { min-height: 40px; } }
         @media (max-width: 860px) { #tkSort { display: block; flex: 1 1 150px; height: 40px; } .tk-chip { height: 38px; } .tk-bar input[type=search] { max-width: none; flex-basis: 100%; height: 40px; font-size: 16px; } #trackersTable td.num { white-space: normal; } }
         #tkPop { position: fixed; z-index: 60; width: 320px; border: 1px solid #425464; border-radius: 14px; overflow: hidden; background: #15202B; color: #fff; box-shadow: var(--shadow-2); font-size: 14px; line-height: 1.4; }
         #tkPop[hidden] { display: none; }
@@ -993,6 +1001,13 @@
         <div id="trackers-tab" class="tab-content">
             <div class="chat-area" style="overflow-y: auto;">
                 <div class="settings-container">
+                    <div class="settings-section" id="tkSugBox" hidden>
+                        <div class="section-head">
+                            <div class="settings-section-title">Sugestões de remoção de traders</div>
+                            <span class="meta" id="tkSugCount"></span>
+                        </div>
+                        <div id="tkSugList"></div>
+                    </div>
                     <div class="settings-section">
                         <div class="section-head">
                             <div class="settings-section-title">X trackers</div>
@@ -2441,9 +2456,9 @@
         let tkRows = [], tkKey = 'addedAt', tkDir = -1, tkFilter = 'all', tkShown = 100;
         const tkFilters = {
             all: ['All', t => !t.removed],
-            alerts: ['Send alerts', t => !t.removed && t.alerts],
-            auto: ['Send alerts, added automatically', t => !t.removed && t.alerts && !t.fixed],
-            muted: ['New coins muted', t => !t.removed && t.noNew],
+            alerts: ['Sending alerts', t => !t.removed && t.alerts],
+            auto: ['Sending alerts, added without human supervision', t => !t.removed && t.alerts && !t.fixed],
+            muted: ['newlaunches muted', t => !t.removed && t.noNew],
             removed: ['Removed', t => t.removed],
         };
         const tkNum = n => n == null ? '—' : n >= 1e6 ? (n / 1e6).toFixed(1).replace('.0', '') + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'K' : n >= 1e3 ? (n / 1e3).toFixed(1).replace('.0', '') + 'K' : String(n);
@@ -2454,11 +2469,39 @@
                 if (!res.ok) throw new Error(res.status === 502 ? 'the X tracker is not answering' : 'error ' + res.status);
                 tkRows = await res.json();
                 tkRender();
+                tkLoadSug();
                 document.getElementById('tkUpdated').textContent = 'updated ' + new Date().toLocaleTimeString();
             } catch (e) {
                 document.getElementById('trackersBody').innerHTML = '<tr><td colspan="10" class="muted">Could not load: ' + stEsc(e.message) + '</td></tr>';
             }
         }
+        // what the daily review suggests, until each one is decided
+        let tkSug = [];
+        const tkActs = { remove: ['Remover', 'danger'], mute: ['Pôr booleano filtro newlaunches'], unmute: ['Tirar booleano filtro newlaunches'], keep: ['Deixar estar'] };
+        async function tkLoadSug() {
+            try { const r = await fetch('/api/dashboard/trackers/suggestions'); if (r.ok) tkSug = (await r.json()).open; } catch { }
+            tkRenderSug();
+        }
+        function tkRenderSug() {
+            document.getElementById('tkSugBox').hidden = !tkSug.length;
+            document.getElementById('tkSugCount').textContent = tkSug.length + ' por decidir';
+            let day = '';
+            document.getElementById('tkSugList').innerHTML = [...tkSug].sort((a, b) => b.round.localeCompare(a.round) || a.id - b.id).map(s => {
+                const t = tkRows.find(x => x.handle === s.handle), h = stEsc(s.handle), muted = t?.noNew, head = s.round !== day;
+                day = s.round;
+                const acts = [...new Set([s.verdict, 'remove', muted ? 'unmute' : 'mute', 'keep'])].filter(a => a !== (muted ? 'mute' : 'unmute'));
+                return (head ? '<div class="tk-day">' + new Date(s.round + 'T12:00').toLocaleDateString('pt-PT', { day: 'numeric', month: 'long' }) + '</div>' : '')
+                    + '<div class="tk-sug" data-id="' + s.id + '"><a href="https://x.com/' + h + '" target="_blank" rel="noopener">@' + h + '</a> <span class="tk-sub">' + (t?.followers != null ? tkNum(t.followers) + ' seguidores' : '') + (t?.fixed ? ' · conta fixa' : '') + (s.muted && muted ? ' · já lhe pus o booleano filtro newlaunches' : '') + '</span>'
+                    + '<p>' + stEsc(s.text) + '</p><div class="acts">'
+                    + acts.map(a => '<button type="button" class="btn btn-sm ' + (a === s.verdict ? (tkActs[a][1] ? 'btn-danger' : 'btn-primary') : 'btn-secondary') + '" data-d="' + a + '">' + (a === 'keep' && muted ? 'Deixar com booleano filtro newlaunches' : tkActs[a][0]) + '</button>').join('') + '</div></div>';
+            }).join('');
+        }
+        document.getElementById('tkSugList').addEventListener('click', async e => {
+            const b = e.target.closest('button[data-d]'), box = b?.closest('.tk-sug'); if (!box) return;
+            const all = box.querySelectorAll('button'), id = +box.dataset.id; all.forEach(x => x.disabled = true);
+            try { await tkPost('suggestions/decide', { id, decision: b.dataset.d }); tkSug = tkSug.filter(s => s.id !== id); tkRenderSug(); if (b.dataset.d !== 'keep') await loadTrackers(); }
+            catch (err) { all.forEach(x => x.disabled = false); alert('Não ficou feito: ' + err.message); }
+        });
         function tkSortBy(k) {
             if (tkKey === k) tkDir = -tkDir; else { tkKey = k; tkDir = k === 'handle' ? 1 : -1; }
             tkRender();

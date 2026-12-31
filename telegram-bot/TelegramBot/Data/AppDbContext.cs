@@ -30,6 +30,7 @@ public class AppDbContext : DbContext
     public DbSet<LockEvent> LockEvents { get; set; }
     public DbSet<XMajorAlert> XMajorAlerts { get; set; }
     public DbSet<XMajorDismissal> XMajorDismissals { get; set; }
+    public DbSet<TrackerSuggestion> TrackerSuggestions { get; set; }
     public DbSet<EntryCapture> EntryCaptures { get; set; }
     public DbSet<PerpEvent> PerpEvents { get; set; }
 
@@ -87,6 +88,16 @@ public class AppDbContext : DbContext
             entity.Property(e => e.Handle).IsRequired().HasMaxLength(20);
             entity.Property(e => e.Kind).IsRequired().HasMaxLength(10).HasDefaultValue("account");
             entity.Property(e => e.Address).IsRequired().HasMaxLength(100).HasDefaultValue("");
+        });
+
+        modelBuilder.Entity<TrackerSuggestion>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Handle).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.Kind).IsRequired().HasMaxLength(30);
+            entity.Property(e => e.Verdict).IsRequired().HasMaxLength(10);
+            entity.Property(e => e.Text).IsRequired().HasMaxLength(600);
+            entity.Property(e => e.Decision).HasMaxLength(10);
         });
 
         modelBuilder.Entity<ReferralCode>(entity =>
