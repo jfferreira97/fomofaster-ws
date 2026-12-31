@@ -802,7 +802,6 @@
             <button type="button" class="tab" role="tab" data-tab="study" onclick="switchTab('study')">Study</button>
             <button type="button" class="tab" role="tab" data-tab="trackers" onclick="switchTab('trackers')">Trackers</button>
             <button type="button" class="tab" role="tab" data-tab="accumulation" onclick="switchTab('accumulation')">Accumulation</button>
-            <button type="button" class="tab" role="tab" data-tab="settings" onclick="switchTab('settings')">Add traders</button>
             <span class="tab-sep" aria-hidden="true"></span>
             <button type="button" class="tab" role="tab" data-tab="config" onclick="switchTab('config')">Config</button>
         </div></div>
@@ -1310,23 +1309,6 @@
             </div>
         </div>
 
-        <!-- Settings Tab -->
-        <div id="settings-tab" class="tab-content">
-            <div class="chat-area" style="overflow-y: auto;">
-                <div class="settings-container">
-                    <!-- Add Traders Section -->
-                    <div class="settings-section">
-                        <div class="settings-section-title">Add Traders</div>
-                        <div class="form-group">
-                            <label class="form-label">Trader Handles (one per line, @ optional)</label>
-                            <textarea id="traderHandles" class="form-input" rows="5" placeholder="0xuberM&#10;frankdegods&#10;@trader123"></textarea>
-                        </div>
-                        <button class="btn btn-primary btn-block-m" onclick="addTraders()">Add Traders</button>
-                    </div>
-
-                </div>
-            </div>
-        </div>
     </div>
 
     <!-- Send Message Modal -->
@@ -2130,38 +2112,6 @@
                 loadStudy();
             } else if (tabName === 'trackers') {
                 loadTrackers();
-            }
-        }
-
-        // Add Traders
-        async function addTraders() {
-            const textarea = document.getElementById('traderHandles');
-            const handles = textarea.value.split('\n')
-                .map(h => h.trim())
-                .filter(h => h.length > 0);
-
-            if (handles.length === 0) {
-                alert('Please enter at least one trader handle');
-                return;
-            }
-
-            try {
-                const response = await fetch('/api/traders/bulk-add', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ handles })
-                });
-
-                const result = await response.json();
-                if (response.ok) {
-                    alert(`Successfully added ${result.added} trader(s)`);
-                    textarea.value = '';
-                } else {
-                    alert('Failed to add traders: ' + result.message);
-                }
-            } catch (error) {
-                console.error('Error adding traders:', error);
-                alert('Error adding traders');
             }
         }
 
