@@ -71,6 +71,48 @@ function pickPool(pools) {
   return { ...main, marketCap: live.marketCap, fdv: live.fdv, priceUsd: live.priceUsd, volume: live.volume, traded: true };
 }
 async function askTokens(chain, addrs) {
+  if (addrs.length !== 1) return askDex(chain, addrs);
+  let out = {}, err = null;
+  try { out = await askDex(chain, addrs); } catch (e) { err = e; }
+  if (out[norm(addrs[0])]) return out;
+  const p = await pumpCoin(addrs[0]).catch(() => null);
+  if (p && p.chainId === chain) return { [norm(addrs[0])]: p };
+  if (err) throw err;
+  return out;
+}
+// DexScreener lists a coin some time after its launch, and many that stay on the curve never. pump.fun's own search has a coin one second
+// after it is made, on every network it serves: asked only for what DexScreener does not have, and answered in the same shape.
+// A wallet or an unknown address gives null.
+const PUMP_CHAIN = { 1: 'ethereum', 56: 'bsc', 196: 'xlayer', 999: 'hyperevm', 4663: 'robinhood', 8453: 'base', 57073: 'ink' };
+const PUMP_PER_MIN = 60, pumpAsked = [], pumpNow = new Map();
+function pumpCoin(ca) {
+  const k = norm(ca), kept = pumpNow.get(k); if (kept) return kept;   // the lookup and its check, or three networks at once: one question
+  const p = askPump(k); pumpNow.set(k, p); setTimeout(() => pumpNow.delete(k), 2000).unref();
+  return p;
+}
+async function askPump(ca) {
+  return (await pumpSearch(ca, 3)).find((c) => c.baseToken.address === ca) || null;
+}
+// coins as DexScreener would describe them; networks we do not know are left out
+async function pumpSearch(q, limit) {
+  const now = Date.now();
+  while (pumpAsked.length && now - pumpAsked[0] > 60e3) pumpAsked.shift();
+  if (pumpAsked.length >= PUMP_PER_MIN) return [];
+  pumpAsked.push(now);
+  const r = await getOpen('https://frontend-api-v3.pump.fun/coins/search-v2?searchTerm=' + encodeURIComponent(q) + '&limit=' + limit + '&offset=0&includeNsfw=true', 4000);
+  if (r.status !== 200) return [];
+  const j = JSON.parse(r.body), out = [];
+  for (const c of Array.isArray(j) ? j : []) {
+    const id = String(c.chain_id || ''), chainId = id.startsWith('solana') ? 'solana' : PUMP_CHAIN[id.split(':')[1]], vol = c.volume_1h_usd || 0;
+    if (!chainId || !c.mint || !(c.usd_market_cap > 0)) continue;
+    const address = norm(String(c.mint));
+    out.push({ chainId, baseToken: { address, symbol: c.symbol || address.slice(0, 6), name: c.name || null }, marketCap: c.usd_market_cap, priceUsd: c.price_usd,
+      liquidity: { usd: c.complete ? c.canonical_pool_liquidity_usd || 0 : 0 }, volume: { h1: vol }, pairCreatedAt: c.created_timestamp, traded: vol >= MIN_VOL_1H,
+      info: { socials: c.twitter ? [{ type: 'twitter', url: c.twitter }] : [], websites: c.website ? [{ url: c.website }] : [] }, via: 'pump.fun' });
+  }
+  return out;
+}
+async function askDex(chain, addrs) {
   const ps = await dex(`https://api.dexscreener.com/tokens/v1/${chain}/${addrs.join(',')}`, 10000);
   const pools = {};
   for (const p of Array.isArray(ps) ? ps : []) { const a = p.baseToken?.address && norm(p.baseToken.address); if (a) (pools[a] ||= []).push(p); }
@@ -94,27 +136,63 @@ async function casInBio(text) {
   return [...sol, ...other.filter(Boolean)];
 }
 async function anyChain(ca) {
-  let ps = []; try { ps = (await dex('https://api.dexscreener.com/latest/dex/tokens/' + ca, 6000)).pairs || []; } catch { return null; }
+  let ps = []; try { ps = (await dex('https://api.dexscreener.com/latest/dex/tokens/' + ca, 6000)).pairs || []; } catch {}
   const mine = ps.filter(p => p.baseToken?.address && norm(p.baseToken.address) === ca);
   const rank = (p) => { const i = ['base', 'bsc', 'ethereum'].indexOf(p.chainId); return i < 0 ? 9 : i; };
   const first = mine.sort((x, y) => rank(x) - rank(y) || (y.liquidity?.usd || 0) - (x.liquidity?.usd || 0))[0];
-  if (!first) return null;
+  if (!first) { const p = await pumpCoin(ca).catch(() => null); return p && { chain: p.chainId, address: ca, symbol: p.baseToken.symbol }; }
   const b = pickPool(mine.filter(p => p.chainId === first.chainId));
   keepAsked(b.chainId + '|' + ca, Promise.resolve({ [ca]: b }));   // the check that follows needs these same market numbers
   return { chain: b.chainId, address: ca, symbol: b.baseToken.symbol };
 }
 const hostOf = (u) => { try { const h = new URL(/^https?:/i.test(u) ? u : 'https://' + u).hostname.toLowerCase().replace(/^www\./, ''); return GENERIC.test(h) ? null : h; } catch { return null; } };
 
-// Copycat tokens copy the real project's socials, so one @ / site can be listed by many tokens.
-// Keep the dominant one (liquidity >= 5x the next); several with no clear leader = a platform / launchpad: ignore.
-function dominant(list) {
+// Copycat coins list the real project's X or site, and many are made BEFORE the real one, while people wait for its launch. So neither the
+// oldest nor the biggest alone is the answer: the one picked is the oldest already worth WORTH_IT, and the biggest when none is.
+// Measured 2026-12-30 on 100 projects whose bio names their coin and whose X other coins list too: this 97-98 right, the oldest 70.
+// A copy made after the real coin passed WORTH_IT cannot win, whatever it is pumped to. The caller still checks the name (owns, run.cjs).
+const WORTH_IT = 20e3;
+function pickReal(list) {
   const by = new Map();
-  for (const t of list) { const k = norm(t.address); if (!by.has(k) || (t.liq || 0) > (by.get(k).liq || 0)) by.set(k, t); }
-  const u = [...by.values()].sort((a, b) => (b.liq || 0) - (a.liq || 0));
+  for (const t of list) { const k = norm(t.address), o = by.get(k); by.set(k, o ? { ...o, ...t, created: Math.min(o.created || Infinity, t.created || Infinity) } : t); }
+  const u = [...by.values()], age = (t) => t.created || Infinity;
   if (u.length <= 1) return u;
-  // 5+ tokens on one @ / site is a platform unless one is overwhelming (20x)
-  if ((u[0].liq || 0) >= (u.length >= 5 ? 20 : 5) * Math.max(u[1].liq || 0, 500)) return [u[0]];
-  return u.length === 2 ? u : [];
+  const worth = u.filter(t => (t.mc || 0) >= WORTH_IT);
+  const best = worth.length ? worth.reduce((a, b) => (age(b) < age(a) ? b : a)) : u.reduce((a, b) => ((b.mc || 0) > (a.mc || 0) ? b : a));
+  return [{ ...best, among: u.length, sure: worth.length > 0 }];
+}
+// Every coin on pump.fun's search that lists this X account or site as its own, with its real creation time (a coin that left the curve has a
+// newer pool). It only completes a list that already has a coin: a project with no known coin is not looked for here. Never waited for long.
+const claimsCache = new Map(), CLAIMS_WAIT = 600;
+function claimsOf(kind, label, words) {
+  const inTime = (p) => Promise.race([p, new Promise(ok => setTimeout(() => ok([]), CLAIMS_WAIT))]);
+  const key = kind + label, hit = claimsCache.get(key); if (hit && Date.now() - hit.at < 60e3) return inTime(hit.p);
+  const mine = (c) => (kind === 'x' ? xOf(c).includes(label) : sitesOf(c).some(x => x === label || regDom(x) === regDom(label)));
+  const p = Promise.all([...new Set(words.filter(Boolean).map(w => String(w).toLowerCase()))].slice(0, 3).map(w => pumpSearch(w, 50).catch(() => [])))
+    .then(l => l.flat().filter(mine).map(c => ({ chain: c.chainId, address: c.baseToken.address, symbol: c.baseToken.symbol, liq: c.liquidity.usd, mc: c.marketCap, created: c.pairCreatedAt })));
+  claimsCache.set(key, { at: Date.now(), p }); if (claimsCache.size > 500) claimsCache.delete(claimsCache.keys().next().value);
+  return inTime(p);
+}
+// the index's numbers are hours old: the coins of one place are priced again together, one question per network
+async function priced(list) {
+  const nets = {}; for (const t of list) (nets[t.chain] ||= []).push(t);
+  return (await Promise.all(Object.entries(nets).map(async ([chain, l]) => {
+    const got = await dexTokens(chain, l.slice(0, 30).map(t => t.address)).catch(() => ({}));
+    // a pool with no money and no trades keeps an old price: that is no worth
+    return l.map(t => { const a = norm(t.address), p = got[a]; if (!p) return t; keepAsked(chain + '|' + t.address, Promise.resolve({ [a]: p }));   // the check that follows asks for this same coin
+      const liq = p.liquidity?.usd || 0; return { ...t, liq, mc: p.traded || p.via || liq >= 1000 ? p.marketCap || p.fdv || 0 : 0 }; });
+  }))).flat();
+}
+// pump.fun's search takes ~0.15 s. It is waited for only while no known coin is worth WORTH_IT: past that, only an older coin that is also
+// worth it could win, and those are in the index already.
+async function pickKnown(kind, label, list, live) {
+  if (!list.length || !live) return pickReal(list);
+  const ask = () => claimsOf(kind, label, [...termsFor(kind === 'x' ? label : regDom(label).split('.')[0]).slice(0, 2), list[0].symbol]);
+  if (!list.some(t => (t.mc || 0) >= WORTH_IT)) ask();   // likely needed: asked next to the prices
+  const now = await priced(list), best = pickReal(now);
+  if (now.some(t => (t.mc || 0) >= WORTH_IT)) return best;
+  const others = await ask();
+  return others.length ? pickReal([...now, ...others]) : best;
 }
 
 // Live lookup for projects outside our index (tokens our traders never touched): DexScreener search by the
@@ -149,17 +227,18 @@ function termsFor(label, extra = []) {
   return [...t].slice(0, 3);
 }
 // late: a promise of more search words (the account's display name), searched when it comes while the first ones already run
-async function liveSearch(key, terms, match, src, late = null) {
+async function liveSearch(key, terms, match, src, late = null, place = null) {
   const hit = liveCache.get(key); if (hit && Date.now() - hit.at < (hit.c.length ? 30 : 10) * 60e3) return hit.c;
   if (searching.has(key)) return searching.get(key);
-  const p = searchNow(key, terms, match, src, late).finally(() => searching.delete(key)); searching.set(key, p); return p;
+  const p = searchNow(key, terms, match, src, late, place).finally(() => searching.delete(key)); searching.set(key, p); return p;
 }
 const searching = new Map();   // the same search asked twice at once is one
-async function searchNow(key, terms, match, src, late) {
+async function searchNow(key, terms, match, src, late, place) {
   let failed = false;
+  const others = place ? claimsOf(place[0], place[1], [terms[0]]) : [];   // starts now, next to the search
   const ask = (l) => Promise.all(l.map(q => dexSearch(q).catch(() => { failed = true; return []; })));
   const pairs = (await Promise.all([ask(terms), late ? late.then(l => ask(l.filter(q => !terms.includes(q)))) : []])).flat(2).filter(match);
-  const c = dominant(pairs.map(p => ({ chain: p.chainId, address: norm(p.baseToken.address), symbol: p.baseToken.symbol, liq: p.liquidity?.usd || 0, mc: p.marketCap || p.fdv || 0, created: p.pairCreatedAt })))
+  const c = !pairs.length ? [] : pickReal([...pairs.map(p => ({ chain: p.chainId, address: norm(p.baseToken.address), symbol: p.baseToken.symbol, liq: p.liquidity?.usd || 0, mc: p.marketCap || p.fdv || 0, created: p.pairCreatedAt })), ...await others])
     .map(t => ({ ...t, src }));
   if (!failed || c.length) liveCache.set(key, { at: Date.now(), c });
   return c;
@@ -288,11 +367,10 @@ const learned = (() => { try { return JSON.parse(fs.readFileSync(LEARNED_F, 'utf
 // given: the account's profile when the feed sent it along (a follow does)
 async function byHandle(h, live = true, given = null) {
   h = String(h).toLowerCase();
-  const hit = dominant(handles[h] || []).map(t => ({ ...t, src: 'token-x' }));
-  if (hit.length || !live || (handles[h] || []).length) return hit;
+  if (!live || handles[h]?.length) return (await pickKnown('x', h, handles[h] || [], live)).map(t => ({ ...t, src: 'token-x' }));
   const kept = learned[h]; if (kept && Date.now() - kept.at < 3 * 86400e3) return kept.c;
   const c = await liveSlot(() => byHandleLive(h, given));
-  if (c.length) {
+  if (c.length && c.every(t => !t.among || t.sure)) {   // a pick among coins still worth little may change
     learned[h] = { at: Date.now(), c };
     for (const [k, v] of Object.entries(learned)) if (Date.now() - v.at > 3 * 86400e3) delete learned[k];
     try { fs.writeFileSync(LEARNED_F, JSON.stringify(learned)); } catch {}
@@ -324,7 +402,7 @@ async function byHandleLive(h, given = null) {
   const tlP = timelineCas(h);
   if (given?.site) byDomainLive(given.site, true).catch(() => {});   // its search is then already running when X confirms the site
   const siteP = userDetails(h).then(u => { const s = siteOfUser(u); return s ? byDomainLive(s, true).then(l => ({ s, l })) : null; }).catch(() => null);
-  const nameP = liveSearch('h:' + h, termsFor(h), owns, 'search-x', anyProf.then(p => termsFor(h, [p?.name || null]))).catch(() => []);
+  const nameP = liveSearch('h:' + h, termsFor(h), owns, 'search-x', anyProf.then(p => termsFor(h, [p?.name || null])), ['x', h]).catch(() => []);
   // a CA in the account's own bio is the strongest live link
   const bioCa = (await bioP).map(t => ({ ...t, src: 'bio-ca' }));
   if (bioCa.length) return bioCa.slice(0, 2);
@@ -345,18 +423,15 @@ async function byHandleLive(h, given = null) {
   if (byName.length) return byName;
   const base = termsFor(h, [(await anyProf)?.name || null]);
   const tags = tl.tags.slice(0, 2).filter(t => !base.includes(t));
-  return tags.length ? liveSearch('ht:' + h, tags, owns, 'search-x') : [];
-}
-function byDomain(u) {
-  const h = hostOf(u); if (!h) return [];
-  // exact host, then the bare registrable domain (docs.foo.xyz -> foo.xyz)
-  return dominant(domains[h] || domains[regDom(h)] || []);
+  return tags.length ? liveSearch('ht:' + h, tags, owns, 'search-x', null, ['x', h]) : [];
 }
 async function byDomainLive(u, live = true) {
   const h = hostOf(u); if (!h) return [];
-  const idx = byDomain(u); if (idx.length || !live || (domains[h] || domains[regDom(h)] || []).length) return idx.map(t => ({ ...t, src: 'token-site' }));
+  // exact host, then the bare registrable domain (docs.foo.xyz -> foo.xyz)
+  const known = domains[h] || domains[regDom(h)] || [];
+  if (!live || known.length) return (await pickKnown('site', h, known, live)).map(t => ({ ...t, src: 'token-site' }));
   const label = regDom(h).split('.')[0];
-  return (await liveSearch('d:' + regDom(h), termsFor(label), (p) => sitesOf(p).some(s => s === h || regDom(s) === regDom(h)), 'search-site')).map(t => ({ ...t, site: h }));
+  return (await liveSearch('d:' + regDom(h), termsFor(label), (p) => sitesOf(p).some(s => s === h || regDom(s) === regDom(h)), 'search-site', null, ['site', h])).map(t => ({ ...t, site: h }));
 }
 
 // post = { handle, type: TWEET|REPLY|QUOTE|RETWEET, text, urls:[string], mentions:[handle], subHandle, subText, subUrls:[string] }
@@ -424,4 +499,4 @@ const probes = {
   x: async () => { const u = await X.details('solana'); return !!u?.id && (await X.timeline(u.id, 20))?.list?.length > 0; },
 };
 
-module.exports = { probes, xUser, casInBio, guest: X, follows, xStats, resolvePost, byHandle, timelineCas, pinnedOf, casIn, byDomain, byDomainLive, setProfileFn, dominant, dexTokens, norm, loadIndex };
+module.exports = { probes, pumpCoin, xUser, casInBio, guest: X, follows, xStats, resolvePost, byHandle, timelineCas, pinnedOf, casIn, byDomainLive, setProfileFn, pickReal, dexTokens, norm, loadIndex };

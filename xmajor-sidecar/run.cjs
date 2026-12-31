@@ -36,7 +36,6 @@ function detectScanners() {
   fs.writeFileSync(SCAN_F, JSON.stringify([...SCANNERS]));
 }
 // a CA the VIP writes himself counts even if the coin is new (that IS the call); links to a project need it to be real
-const gate = (how, s) => /ca/.test(how) ? s.liq >= 1000 : s.liq >= 3000 && (s.ageMin === null || s.ageMin >= 30);
 const snap = (p) => ({ mc: Math.round(p.marketCap || p.fdv || 0), liq: Math.round(p.liquidity?.usd || 0), vol1h: Math.round(p.volume?.h1 || 0), ageMin: p.pairCreatedAt ? Math.round((Date.now() - p.pairCreatedAt) / 60e3) : null });
 
 let idx = R.loadIndex();
@@ -65,7 +64,7 @@ async function xProfile(h, bg = false) {
 }
 // the followed account's profile comes with the follow itself: kept for the minute it is needed
 const given = new Map();
-function keepGiven(h, prof) { given.set(h, prof); setTimeout(() => { if (given.get(h) === prof) given.delete(h); }, 60e3).unref(); }
+function keepGiven(h, prof) { given.set(h, prof); if (prof.followers != null) profCache.set(h, { at: Date.now(), u: prof }); setTimeout(() => { if (given.get(h) === prof) given.delete(h); }, 60e3).unref(); }
 async function trackerProfile(h) {
   try { return await axPage.evaluate(async (h) => { const r = await fetch('https://api.axiom.trade/wo/twitter-user-info-v2?twitterHandle=' + encodeURIComponent(h) + '&v=2', { credentials: 'include', signal: AbortSignal.timeout(6000) }); return r.ok ? r.json() : null; }, h); } catch { return null; }
 }
@@ -214,7 +213,6 @@ async function alertWorthy(s) {
   if (!s.vip) return false;
   // after the bar, so only VIPs cost a profile lookup
   const self = await selfLinked(s).catch(() => null); if (self) { s.affiliated = self; return false; }
-  if (s.start.liq < 8000) return false;
   // one alert per VIP + target: the same project on two chains (bubblemaps $BMT bsc + solana, 2026-12-15) is one event
   const tk = s.target ? s.who + '|' + String(s.target).toLowerCase() : null;
   if (tk && lastAlert[tk] && s.at - lastAlert[tk] < 6 * 3600e3) return false;
@@ -424,6 +422,12 @@ function nameMatches(label, p) {
   const words = String(p.baseToken.name || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 4 && !STOP.has(w));
   return lab.length >= 4 && ((sym.length >= 3 && lab.includes(sym) && lab !== sym) || (name.length >= 4 && (lab.includes(name) || name.includes(lab))) || words.some(w => lab.includes(w)));
 }
+// The coins an account names in its own bio. A bio that holds a contract no market knows yet (a launchpad or 0x address) still names
+// another coin: `unknown`. Any other unknown address may be a wallet and says nothing.
+async function bioCoins(text) {
+  const coins = await R.casInBio(text).catch(() => []);
+  return { coins: coins.slice(0, 2), unknown: !coins.length && /\b(0x[a-fA-F0-9]{40}|[1-9A-HJ-NP-Za-km-z]{28,40}(pump|bonk))\b/.test(text) };
+}
 async function owns(c, p) {
   const t = String(c.target || '').replace(/^@/, '').toLowerCase();
   if (!t) return null;
@@ -438,10 +442,14 @@ async function owns(c, p) {
     // read the X profile: a CA in the bio settles it; a big account (celebrity, brand) needs exactly that,
     // since coins copy famous names (Lil Pump, Tesla, Claude)
     const u = await xProfile(t);
-    if (!u) { ownCache.delete(key); return null; } // profile unknown: fail closed, retry next time
-    const bio = [u.description, u.bioDescription].join(' ').toLowerCase();
-    if (bio.includes(c.address.toLowerCase())) res = `${c.target}'s bio has the CA`;
-    else if (nameMatch && (u.followers ?? 0) < 300000) res = `$${p.baseToken.symbol}'s X account is ${c.target} (name match, ${(u.followers || 0) >= 1000 ? Math.round(u.followers / 1e3) + 'k' : (u.followers || 0)} followers)`;
+    if (!u) return null; // profile unknown: fail closed, retry next time
+    // the answer is not kept: the bio may name its coin tomorrow, and the profile itself is
+    const text = [u.description, u.bioDescription].join(' '), bio = text.toLowerCase();
+    if (bio.includes(c.address.toLowerCase())) return `${c.target}'s bio has the CA`;
+    // the account says which coin is its own: no other coin can be, whatever that coin's metadata says
+    const own = await bioCoins(text);
+    if (own.coins.length || own.unknown) { c.bioCoins = own.coins; return null; }
+    return !nameMatch || (u.followers ?? 0) >= 300000 ? null : `$${p.baseToken.symbol}'s X account is ${c.target} (name match, ${(u.followers || 0) >= 1000 ? Math.round(u.followers / 1e3) + 'k' : (u.followers || 0)} followers)`;
   }
   ownCache.set(key, res);
   return res;
@@ -491,6 +499,19 @@ async function evidence(c, p, src) {
 const signals = new Map();
 // the sources of one post answer one by one, so emit runs several times at once: the same coin found twice waits for the first to end
 const emitting = new Map();
+// A coin that only CLAIMS a project (its own metadata lists the project's X or site; nothing of the project names the coin back) must be
+// older than the touch by this much. When a big account touches a project, bots launch a coin with its name, X and site within
+// seconds, also for projects that have no coin at all, and the next big account to touch it would make us alert the bot's coin.
+// A contract in the post, the bio or the project's own posts is no claim: that coin may be seconds old (owner 2026-12-30).
+const CLAIM_MIN_AGE = 2 * 60e3;
+async function tooNewToClaim(c, p, why, at) {
+  if (/ca/.test(c.how) || /-ca$/.test(c.src || '') || /bio has the CA/.test(why)) return false;
+  let born = Math.min(p.pairCreatedAt || Infinity, c.created || Infinity);
+  if (born === Infinity || at - born >= CLAIM_MIN_AGE) return false;
+  // a coin that just left the curve has a new pool but is not new
+  if (p.via !== 'pump.fun' && /pump$/.test(c.address)) born = Math.min(born, (await R.pumpCoin(c.address).catch(() => null))?.pairCreatedAt || Infinity);
+  return at - born < CLAIM_MIN_AGE;
+}
 async function emit(src, cands) {
   if (cands.length && relevant(src.handle)) warmUp(src, cands);   // only accounts past the VIP bar can alert
   const alerted = src.alerted || new Set(); // one alert per project: the same coin on two chains (BMT on solana + bsc) was two alerts
@@ -508,14 +529,18 @@ async function emit(src, cands) {
     if (!p) { log('no market data', c.how, '@' + src.handle, c.target || '', '$' + (c.symbol || c.address), dexMs + 'ms'); continue; }
     if (await removedP) { log('skip removed-for-everyone', c.how, '@' + src.handle, '$' + p.baseToken.symbol); continue; }
     const s = snap(p);
-    if (!gate(c.how, s)) { log('skip', c.how, '@' + src.handle, c.symbol, 'liq', s.liq, 'age', s.ageMin); continue; }
     const to0 = Date.now();
     const why = /ca/.test(c.how) ? 'CA written in the post' : await owns(c, p);
     const ownsMs = Date.now() - to0;
-    if (!why) { alerted.add('refused ' + key); log('skip not-owned', c.how, '@' + src.handle, c.target, '$' + p.baseToken.symbol); continue; }
+    if (!why) {
+      alerted.add('refused ' + key); log(c.bioCoins ? 'skip, the bio names another coin' : 'skip not-owned', c.how, '@' + src.handle, c.target, '$' + p.baseToken.symbol);
+      if (c.bioCoins?.length) await emit(src, c.bioCoins.map(x => ({ ...x, how: c.how, target: c.target, src: 'bio-ca', profileUrl: c.profileUrl, profileBio: c.profileBio, profileFollowers: c.profileFollowers })));
+      continue;
+    }
+    if (await tooNewToClaim(c, p, why, src.arrivedMs || Date.now())) { log('skip, claims the project but is under 2 min old', c.how, '@' + src.handle, c.target, '$' + p.baseToken.symbol, c.address); continue; }
     const te0 = Date.now();
     const sig = { at: Date.now(), who: src.handle, how: c.how, target: c.target, tweetId: src.tweetId || null, type: src.type || null, subId: src.subId || null, subHandle: src.subHandle || null, text: (src.text || '').slice(0, 280), latMs: src.latMs ?? null,
-      chain: c.chain, address: R.norm(c.address), symbol: p.baseToken.symbol, name: p.baseToken.name, why, evidence: await evidence(c, p, src).catch(() => []), start: s, checks: [], via: src.via || null, k: src.k || null };
+      chain: c.chain, address: R.norm(c.address), symbol: p.baseToken.symbol, name: p.baseToken.name, why, among: c.among || null, evidence: await evidence(c, p, src).catch(() => []), start: s, checks: [], via: src.via || null, k: src.k || null };
     const evidenceMs = Date.now() - te0;
     if (src.suggest) { append('j7-suggest.jsonl', { at: sig.at, who: sig.who, followers: followers[sig.who] ?? null, how: sig.how, target: sig.target, tweetId: sig.tweetId, chain: sig.chain, address: sig.address, symbol: sig.symbol, mc: s.mc, liq: s.liq, ageMin: s.ageMin }); continue; }
     signals.set(key, sig);
