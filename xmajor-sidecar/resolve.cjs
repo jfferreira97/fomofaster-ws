@@ -238,7 +238,9 @@ async function searchNow(key, terms, match, src, late, place) {
   const others = place ? claimsOf(place[0], place[1], [terms[0]]) : [];   // starts now, next to the search
   const ask = (l) => Promise.all(l.map(q => dexSearch(q).catch(() => { failed = true; return []; })));
   const pairs = (await Promise.all([ask(terms), late ? late.then(l => ask(l.filter(q => !terms.includes(q)))) : []])).flat(2).filter(match);
-  const c = !pairs.length ? [] : pickReal([...pairs.map(p => ({ chain: p.chainId, address: norm(p.baseToken.address), symbol: p.baseToken.symbol, liq: p.liquidity?.usd || 0, mc: p.marketCap || p.fdv || 0, created: p.pairCreatedAt })), ...await others])
+  const found = pairs.map(p => { const liq = p.liquidity?.usd || 0; return { chain: p.chainId, address: norm(p.baseToken.address), symbol: p.baseToken.symbol, liq, mc: liq >= 1000 || (p.volume?.h1 || 0) >= MIN_VOL_1H ? p.marketCap || p.fdv || 0 : 0, created: p.pairCreatedAt }; });
+  // waited for under the same rule as in pickKnown
+  const c = pickReal(!found.length || found.some(t => t.mc >= WORTH_IT) ? found : [...found, ...await others])
     .map(t => ({ ...t, src }));
   if (!failed || c.length) liveCache.set(key, { at: Date.now(), c });
   return c;
